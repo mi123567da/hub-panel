@@ -1,0 +1,64 @@
+const assert = require("node:assert/strict");
+
+async function run() {
+  const {createLibrary,folderId,moveItem,PINNED,visibleIn,LIBRARY_STORAGE} = await import("../src/scripts/views/chat-library.js");
+  const store = new Map();
+  const storage = {setItem:(k,v)=>store.set(k,v),getItem:k=>store.get(k)};
+  assert.equal(folderId("D:/Code/TCP/"),folderId("\\\\?\\d:\\code\\tcp"));
+  assert.equal(folderId("//server/work"),folderId("\\\\?\\UNC\\server\\work"));
+  assert.notEqual(folderId("//server/work"),folderId("/server/work"));
+  assert.notEqual(folderId("E:/code/TCP"),folderId("D:/code/TCP"));
+  assert.equal(folderId("c:/AppData/local.hub.panel/chat-sessions"),null);
+  assert.equal(folderId("/repo/chat-sessions"),"cwd:\\repo\\chat-sessions");
+  assert.deepEqual(moveItem(["a","b","c"],"a","c"),["b","a","c"]);
+  assert.deepEqual(moveItem(["a","b","c"],"c","c"),["a","b","c"]);
+  const first=createLibrary(storage);
+  const row = {key:"chat-1",time:10};
+  first.observe([row],()=>false);
+  assert.equal(first.unread.size,0);
+  first.observe([{...row,time:15}],()=>false);
+  assert(first.unread.has(row.key));
+  first.visit(row.key);
+  first.mark(row.key,true);
+  first.observe([{...row,time:20}],()=>true);
+  assert(first.unread.has(row.key));
+  first.sections.push({name:"项目",id:"section-test",items:[]});
+  first.place(row.key,"section-test");
+  first.place(row.key,PINNED);
+  first.archived.set(row.key,30);
+  first.prefs.chats=[row.key,"other"];
+  first.migrate(row.key,"codex:native");
+  const restored=createLibrary(storage);
+  const key="codex:native";
+  assert.equal(restored.owners.get(key),PINNED);
+  assert.equal(restored.archived.get(key),30);
+  assert(restored.unread.has(key));
+  assert.equal(restored.prefs.last,key);
+  assert.deepEqual(restored.prefs.recent,[key]);
+  assert.deepEqual(restored.prefs.chats,[key,"other"]);
+  assert(!store.get(LIBRARY_STORAGE).includes("chat-1"));
+  restored.place(key,"section-test");
+  assert(!restored.sections[0].items.length);
+  restored.removeSection("section-test");
+  assert.equal(restored.owners.size,0);
+  restored.forget(key);
+  assert(!store.get(LIBRARY_STORAGE).includes(key));
+  assert(visibleIn({unread:true},"attention"));
+  const data = [{key:"a",time:1,created:2,session:{title:"会话 2"}},{key:"b",time:2,created:1,session:{title:"会话 12"}}];
+  for (const [sort,want] of [["updated","b"],["created","a"],["title","a"],["manual","b"]]) {
+    restored.prefs.sort=sort;
+    restored.prefs.chats=["b","a"];
+    assert.equal(restored.sortRows(data)[0].key,want);
+    assert.equal(data[0].key,"a");
+  }
+  store.set(LIBRARY_STORAGE,"{bad json");
+  assert.equal(createLibrary(storage).prefs.view,"folders");
+  store.set(LIBRARY_STORAGE,JSON.stringify({view:"__proto__",width:2000,sections:[{id:"pinned",name:"x"},{id:"section-1",items:["a","a","b"],name:"x"}],pins:["b"]}));
+  const fixed=createLibrary(storage);
+  assert.equal(fixed.prefs.view,"folders");
+  assert.equal(fixed.prefs.width,480);
+  assert.deepEqual(fixed.sections[1].items,["a"]);
+  assert.equal(fixed.owners.get("b"),PINNED);
+  console.log("PASS stable folder identity, unread, migration, archives, ordering and corrupt storage recovery");
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});

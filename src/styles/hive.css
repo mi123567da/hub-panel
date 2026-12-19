@@ -1,0 +1,62 @@
+/* Local Hive inherits the panel's light and dark tokens throughout. */
+dialog.hive-modal {
+  color:var(--ink); margin:auto; max-height:calc(100vh - 40px); overflow:auto;
+  width:min(540px,94vw); max-width:none; padding:20px; gap:14px; font-size:13px;
+}
+.hive-modal::backdrop { background:var(--surface-hover); backdrop-filter:blur(5px); }
+.hive-modal [hidden] { display:none!important; }
+.hive-modal small,.hive-shell small,.hive-meta,.hive-caption,.hive-context,.hive-event time { font-size:12px; color:var(--ink-muted); }
+.hive-modal small { font-weight:400; margin-left:6px; }
+.hive-modal label { display:grid; gap:7px; }
+.hive-modal textarea.input { height:auto; min-height:72px; resize:vertical; line-height:1.6; }
+.hive-dir,.hive-toolbar,.hive-header,.hive-tabs,.hive-modes,.hive-person div,.hive-event header,.hive-context {
+  display:flex; align-items:center; gap:8px; min-width:0;
+}
+.hive-dir select { flex:1; min-width:0; }
+.hive-modes .btn { flex:1; }
+.hive-modes .btn[aria-pressed=true] { color:var(--blue); background:var(--blue-soft); border-color:var(--blue); font-weight:700; transition:none; }
+.hive-modes .btn[aria-pressed=true]::before { content:"✓"; margin-right:5px; }
+.harness-main:has(#herdr-subpanel-pane:not(.is-hidden) .hive-shell) #herdr-ws-tag { display:none; }
+.hive-assignments { display:grid; gap:9px; }
+.hive-assignment { display:grid; grid-template-columns:66px minmax(98px,130px) minmax(92px,1fr) 20px; gap:8px; align-items:center; }
+.hive-assignment .input { min-width:0; width:100%; }
+.hive-assignment span { color:var(--ink-soft); font-size:12px; }
+.hive-caption { margin:0; line-height:1.6; }
+.hive-modal [role=alert],.hive-shell [role=alert],.hive-warning { color:var(--danger); font-size:12px; overflow-wrap:anywhere; }
+.hive-modal [role=alert]:empty { display:none; }
+.hive-shell { font-size:13px; color:var(--ink); }
+.hive-header,.hive-context { padding:10px 20px; justify-content:space-between; flex-wrap:wrap; border-bottom:1px solid var(--line); }
+.hive-tabs { gap:4px; }
+.hive-tabs .tab-btn { white-space:nowrap; padding:7px 13px; }
+.hive-meta strong { margin-left:8px; color:var(--blue); }
+.hive-context span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#hive-current { color:var(--blue); }
+#hive-feed { flex:1; min-height:0; overflow:auto; padding:8px clamp(16px,4%,48px); }
+.hive-person,.hive-event { padding:14px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; line-height:1.6; }
+.hive-event p,.hive-person p { margin:6px 0; white-space:pre-wrap; }
+.hive-event .md-body { margin-top:7px; }
+.hive-event header { color:var(--ink-muted); font-size:12px; flex-wrap:wrap; }
+.hive-event strong { color:var(--ink); font-size:13px; }
+.hive-event time,.hive-person .hive-state { margin-left:auto; }
+.hive-event[data-type=system] { display:flex; gap:8px; align-items:center; font-size:12px; color:var(--ink-muted); padding:8px 0; }
+.hive-event[data-type=system] header { flex:1; }
+.hive-event[data-type=system] p { order:-1; margin:0; }
+.hive-event[data-type=system] header strong { display:none; }
+.hive-person .agent-avatar-img,.hive-person svg { width:21px; height:21px; }
+.hive-state { padding:3px 7px; font-size:12px; border-radius:var(--radius-sm); color:var(--ink-muted); background:var(--surface-subtle); }
+.hive-state[data-state=working] { color:var(--blue); background:var(--blue-soft); }
+.hive-state[data-state=done] { color:var(--success); background:var(--success-soft); }
+.hive-state:is([data-state=failed],[data-state=interrupted]) { color:var(--danger); background:var(--danger-soft); }
+.hive-flow { display:flex; align-items:center; flex-direction:column; gap:10px; padding:15px 0; color:var(--ink-muted); }
+.hive-branches { display:flex; justify-content:center; gap:12px; flex-wrap:wrap; }
+.hive-node { border:1px solid var(--line-strong); border-radius:var(--radius-md); background:var(--surface-paper); color:var(--ink-soft); display:flex; flex-direction:column; align-items:center; gap:7px; min-width:135px; padding:12px; font:inherit; }
+.hive-node:not(:disabled) { cursor:pointer; }
+.hive-node:not(:disabled):hover { border-color:var(--blue); }
+.hive-node strong { color:var(--ink); }
+#hive-compose { border:1px solid var(--line-strong); border-radius:var(--radius-lg); margin:12px clamp(12px,4%,48px) 16px; background:var(--surface-input); padding:9px; }
+#hive-compose textarea { width:100%; min-height:44px; max-height:135px; }
+.hive-toolbar { margin-top:7px; }
+.hive-toolbar select { width:auto; max-width:60%; height:29px; font-size:12px; }
+.hive-toolbar button { margin-left:auto; white-space:nowrap; }
+@media (max-width:760px) { .hive-tabs .tab-btn { padding:6px; } .hive-header,.hive-context { padding:7px 12px; } }
+
