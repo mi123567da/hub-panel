@@ -30,8 +30,8 @@ dialog.hive-modal {
 .hive-tabs .tab-btn { white-space:nowrap; padding:7px 13px; }
 .hive-meta strong { margin-left:8px; color:var(--blue); }
 .hive-context span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#hive-current { color:var(--blue); }
-#hive-feed { flex:1; min-height:0; overflow:auto; padding:8px clamp(16px,4%,48px); }
+.hive-current { color:var(--blue); }
+.hive-feed { flex:1; min-height:0; overflow:auto; padding:8px clamp(16px,4%,48px); }
 .hive-person,.hive-event { padding:14px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; line-height:1.6; }
 .hive-event p,.hive-person p { margin:6px 0; white-space:pre-wrap; }
 .hive-event .md-body { margin-top:7px; }
@@ -53,10 +53,54 @@ dialog.hive-modal {
 .hive-node:not(:disabled) { cursor:pointer; }
 .hive-node:not(:disabled):hover { border-color:var(--blue); }
 .hive-node strong { color:var(--ink); }
-#hive-compose { border:1px solid var(--line-strong); border-radius:var(--radius-lg); margin:12px clamp(12px,4%,48px) 16px; background:var(--surface-input); padding:9px; }
-#hive-compose textarea { width:100%; min-height:44px; max-height:135px; }
+.hive-compose { border:1px solid var(--line-strong); border-radius:var(--radius-lg); margin:12px clamp(12px,4%,48px) 16px; background:var(--surface-input); padding:9px; }
+.hive-compose textarea { width:100%; min-height:44px; max-height:135px; }
 .hive-toolbar { margin-top:7px; }
 .hive-toolbar select { width:auto; max-width:60%; height:29px; font-size:12px; }
 .hive-toolbar button { margin-left:auto; white-space:nowrap; }
 @media (max-width:760px) { .hive-tabs .tab-btn { padding:6px; } .hive-header,.hive-context { padding:7px 12px; } }
 
+
+/* Shared panel stays mounted alongside the original chat, including its draft. */
+.harness-workspace { display:flex; min-height:0; min-width:0; overflow:hidden; position:relative; container:swarm-workspace / inline-size; }
+.harness-workspace>.harness-main { flex:1; }
+#swarm-open { gap:5px; flex:none; color:var(--ink-soft); }
+#swarm-open[aria-expanded=true] { color:var(--blue); background:var(--blue-soft); }
+#swarm-open small { padding:1px 5px; font-size:11px; border-radius:6px; color:var(--blue); background:var(--blue-soft); }
+#swarm-open small:empty, #swarm-panel[hidden], #swarm-panel [hidden] { display:none; }
+.swarm-call>header, .swarm-reader-head, .swarm-panel-head, .swarm-panel-head strong, .swarm-scope, .hive-record>span, .hive-record>small { display:flex; align-items:center; gap:8px; }
+.swarm-call>header { justify-content:space-between; }
+.swarm-call>header button { flex:none; }
+#swarm-panel { display:flex; flex-direction:column; min-height:0; width:clamp(376px,40%,530px); background:var(--surface-panel); border-left:1px solid var(--line); color:var(--ink); }
+.swarm-panel-head,.swarm-scope { padding:0 12px; min-height:40px; border-bottom:1px solid var(--line); font-size:13px; }
+.swarm-panel-head { background:var(--surface-topbar); }
+.swarm-panel-head strong { margin-right:auto; }
+.swarm-panel-head strong svg { color:var(--blue); }
+.swarm-panel-head .library-icon { font-size:18px; }
+.swarm-scope { padding-block:6px; justify-content:space-between; }
+.swarm-scope strong,.swarm-reader-head strong,.hive-record strong,.hive-record small span { white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.swarm-scope select { width:auto; max-width:58%; height:28px; font-size:12px; }
+.swarm-panel-content { flex:1; min-height:0; overflow:hidden; }
+.swarm-panel-content>.hive-shell { display:flex; flex-direction:column; height:100%; min-height:0; }
+.swarm-panel-content :is(.hive-header,.hive-context) { padding:7px 12px; gap:4px; }
+.swarm-panel-content .hive-context:has(span:first-child:empty):has(span:last-child:empty) { display:none; }
+.swarm-panel-content .hive-feed { padding:8px 12px; overscroll-behavior:contain; }
+.swarm-panel-content .hive-feed:has(.swarm-transcript) { display:flex; flex-direction:column; padding-right:0; overflow:hidden; }
+.hive-record { display:block; width:calc(100% - var(--depth)*14px); margin-left:calc(var(--depth)*14px); padding:11px 8px; background:none; text-align:left; font:inherit; cursor:pointer; color:inherit; border:0; border-bottom:1px solid var(--line); position:relative; }
+.hive-record:hover { background:var(--surface-hover); border-radius:var(--radius-md); }
+.hive-record small { justify-content:space-between; margin-top:5px; }
+.hive-record :is(time,.hive-state) { white-space:nowrap; flex:none; font-size:11px; }
+.hive-record .hive-task { margin:6px 0; color:var(--ink-soft); line-height:1.6; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
+.hive-root { font-weight:600; background:var(--blue-soft); color:var(--blue); padding:9px; border-radius:var(--radius-sm); overflow-wrap:anywhere; }
+.hive-root ~ .hive-record::before { content:""; width:11px; height:50%; position:absolute; left:-11px; top:0; border-left:1px solid var(--line-strong); border-bottom:1px solid var(--line-strong); border-bottom-left-radius:6px; }
+.swarm-reader-head { flex:none; padding:0 12px 8px 0; border-bottom:1px solid var(--line); }
+.swarm-reader-head [data-reload] { margin-left:auto; }
+.swarm-transcript { flex:1; min-height:0; user-select:text; white-space:normal; overflow:auto; overscroll-behavior:contain; padding:12px 12px 12px 0; overflow-wrap:anywhere; }
+.swarm-empty { display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; text-align:center; font-size:13px; color:var(--ink-muted); gap:12px; padding:22px; line-height:1.65; }
+.swarm-empty strong { color:var(--ink); font-size:15px; }
+.swarm-empty p { max-width:240px; margin:0; }
+@container swarm-workspace (width < 940px) {
+  #swarm-panel { position:absolute; inset:0; width:100%; z-index:15; border:0; }
+  .harness-main:has(+ #swarm-panel:not([hidden])) { visibility:hidden; }
+}
+@container swarm-workspace (width < 530px) { #swarm-open span { display:none; } }

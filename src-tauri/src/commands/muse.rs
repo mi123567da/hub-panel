@@ -469,6 +469,15 @@ impl PromptEvents {
     }
 }
 
+// The panel generates stable keys for locking. Only Pi accepts an arbitrary
+// caller-specified session ID. Other adapters need the native ID from a reply.
+fn resume_session<'a>(agent: &str, key: Option<&'a str>) -> Option<&'a str> {
+    key.map(str::trim).filter(|id| {
+        !id.is_empty() && (agent.eq_ignore_ascii_case("pi")
+            || !["swarm-", "muse-", "sched-", "hub-"].iter().any(|prefix| id.starts_with(prefix)))
+    })
+}
+
 /// Run one agent turn via herdr `machine.exec` and surface the reply.
 ///
 /// Model and thinking level ride the command line of every turn, so a picker
@@ -486,7 +495,7 @@ async fn agent_turn_reply(
     prompt: &str,
     timeout_secs: u64,
     events: Option<PromptEvents>,
-) -> Result<String, String> {
+) -> Result<super::herdr::AgentTurnResult, String> {
     if prompt.trim().is_empty() {
         return Err("Agent 指令不能为空".to_string());
     }
@@ -504,7 +513,7 @@ async fn agent_turn_reply(
         state,
         agent,
         cwd,
-        agent_session_id,
+        resume_session(agent, agent_session_id),
         model,
         thinking,
         ephemeral,
@@ -514,16 +523,17 @@ async fn agent_turn_reply(
     )
     .await;
 
-    match &result {
-        Ok(turn) => {
+    match result {
+        Ok(mut turn) => {
             if let Some(events) = &events {
                 if events.is_active().await {
                     events.emit_delta(&turn.reply, &turn.reply).await;
                 }
             }
-            Ok(turn.reply.trim().to_string())
+            turn.reply = turn.reply.trim().to_string();
+            Ok(turn)
         }
-        Err(err) => Err(err.clone()),
+        Err(err) => Err(err),
     }
 }
 
@@ -1335,7 +1345,7 @@ impl SwarmChain {
                     let working_dir = (!room.project_dir.trim().is_empty())
                         .then_some(room.project_dir.trim());
                     let agent_session_id = agent_turn_session_id_for_room(&self.room_id, &member.agent_type);
-                    used_session = Some(agent_session_id.clone());
+                    let session = member.agent_session_id.as_deref().unwrap_or(&agent_session_id);
                     let prompt = swarm_prompt(
                         room,
                         trigger,
@@ -1353,7 +1363,7 @@ impl SwarmChain {
                         &state,
                         &member.agent_type,
                         working_dir,
-                        Some(&agent_session_id),
+                        Some(session),
                         member.model.as_deref(),
                         member.reasoning_effort.as_deref(),
                         false,
@@ -1362,11 +1372,11 @@ impl SwarmChain {
                         Some(events),
                     )
                     .await?;
-                    let content = reply.trim();
-                    if content.is_empty() {
+                    if reply.reply.is_empty() {
                         return Err("Agent 未返回回复正文".to_string());
                     }
-                    Ok(content.to_string())
+                    used_session = reply.agent_session_id;
+                    Ok(reply.reply)
                 }
                 .await;
                 (res, used_session)
@@ -1733,7 +1743,7 @@ fn spawn_agent_step(
         match result {
             Ok(reply) => {
                 step.status = "done".to_string();
-                step.result = Some(reply);
+                step.result = Some(reply.reply);
             }
             Err(err) => {
                 step.status = "failed".to_string();
@@ -2088,6 +2098,17 @@ pub fn spawn_muse_scheduler_loop(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_real_native_sessions_are_resumed() {
+        for agent in ["claude", "omp", "codex", "dsh"] {
+            for id in ["swarm-a-claude", "muse-3", "sched-2", "hub-start", ""] {
+                assert_eq!(resume_session(agent, Some(id)), None);
+            }
+            assert_eq!(resume_session(agent, Some("session-1")), Some("session-1"));
+        }
+        assert_eq!(resume_session("pi", Some("swarm-a-pi")), Some("swarm-a-pi"));
+    }
 
     #[test]
     fn extracts_muse_plan_block_and_cleans_markdown() {

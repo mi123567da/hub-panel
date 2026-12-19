@@ -710,6 +710,11 @@ async function bootstrap() {
   await api.listen("hub-window-state", ({ payload }) => applyWindowState(payload));
 
   document.querySelector(".rail").addEventListener("click", (e) => {
+    if (e.target.closest("[data-open-swarm]")) {
+      switchView("herdr");
+      herdrCtrl.openSwarmPanel();
+      return;
+    }
     const btn = e.target.closest(".rail-btn[data-view]");
     if (!btn) return;
     switchView(btn.dataset.view);

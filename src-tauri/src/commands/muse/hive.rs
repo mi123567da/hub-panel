@@ -465,7 +465,7 @@ pub async fn hive_start(
     let cfg = state.config.read().await.clone();
     let mut room = make_room(id.clone(), &goal, &mode, members, project_dir, &cfg)?;
     if let Some(origin) = origin {
-        if !["chat-", "past:", "swarm:"].iter().any(|prefix| origin.starts_with(prefix)) {
+        if origin != "chief" && !["chat-", "past:", "swarm:", "terminal:"].iter().any(|prefix| origin.starts_with(prefix)) {
             return Err("协作来源无效".into());
         }
         room.hive.as_mut().unwrap().origin = Some(origin);

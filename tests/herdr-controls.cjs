@@ -133,13 +133,13 @@ async function run() {
     assert.equal(await page.evaluate(() => copied),"src/main.js");
     await input.fill("不要丢掉草稿");
     await b.click();
-    const members = q(".native-members");
-    await members.locator(":scope > summary").click();
+    const members = q("#swarm-panel");
+    await q("#swarm-open").click();
     assert.equal(await page.evaluate(()=>window.childReads),undefined);
-    await members.getByText("reviewer",{exact:false}).click();
+    await members.getByText("reviewer",{exact:true}).click();
     await members.getByText("检查完成").waitFor();
     assert.equal(await page.evaluate(()=>window.childReads),1);
-    await members.locator(":scope > summary").click();
+    await members.locator("[data-swarm-close]").click();
     assert(await stop.isHidden());
     assert(await send.isEnabled());
     assert.equal(await a.getAttribute("aria-busy"),"true");

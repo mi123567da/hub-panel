@@ -151,11 +151,11 @@ async function main() {
     assert.equal(await q('.conv-row.is-selected .conv-title').textContent(),"你整理一下实验结果");
     assert.equal(await badge.innerText(),String(parent.children.length));
     await badge.click();
-    const list=q(".native-members");
-    await list.locator("> div > details").first().waitFor();
-    assert.equal(await list.locator("> div > details").count(),parent.children.length);
+    const list=q("#swarm-panel");
+    await list.locator("[data-open-record]").first().waitFor();
+    assert.equal(await list.locator("[data-open-record]").count(),parent.children.length);
     assert.deepEqual(await page.evaluate(()=>reads),[]);
-    const prior=list.locator('details > summary').filter({hasText:"你整理一下实验结果"});
+    const prior=list.locator('[data-open-record]').filter({hasText:"你整理一下实验结果"});
     await prior.waitFor();
     assert.match(await prior.innerText(),/09:53/);
     if(process.env.PANEL_MEMBER_SHOT) {
@@ -169,7 +169,7 @@ async function main() {
     assert.deepEqual(await page.evaluate(()=>reads),[child.path]);
     assert.equal(await page.evaluate(()=>sends.length),0);
     await badge.click();
-    assert.equal(await list.evaluate(el=>el.open),false);
+    assert.equal(await list.isVisible(),false);
     assert.deepEqual(errors,[]);
     console.log("Restored the parent, opened the intended member lazily, kept all native children");
   } finally {

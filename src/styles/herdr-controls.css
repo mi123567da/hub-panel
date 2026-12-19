@@ -152,14 +152,3 @@
 #herdr-steer { flex:none; white-space:nowrap }
 #herdr-send-btn[data-action="steer"] { width:auto; padding-inline:10px; border-radius:16px; gap:4px; }
 #herdr-send-btn[data-action="steer"]::before { content:"插话"; white-space:nowrap; font-size:12px }
-
-.native-members[hidden] { display:none }
-.native-members.swarm-call { flex:none; margin:5px 14px; padding:7px 12px; max-height:38vh; overflow:auto; overscroll-behavior:contain; background:var(--surface-panel) }
-.native-members > summary { font-weight:600 }
-.native-members > div > details { padding-left:10px; border-left:1px solid var(--line) }
-.native-members > div > details > summary { display:flex; align-items:center; gap:8px; line-height:1.9; cursor:pointer }
-.native-members > div > details > summary::before { content:""; width:6px; height:6px; flex:none; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(-45deg); color:var(--ink-muted) }
-.native-members > div > details[open] > summary::before { transform:rotate(45deg) }
-.native-members > div > details > summary span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.native-members > div > details > summary time { flex:none; margin-inline-start:auto; color:var(--ink-muted); font:11px/1.4 var(--font-sans); font-variant-numeric:tabular-nums }
-.native-members > div > details > div { font-size:13px; line-height:1.6; user-select:text }

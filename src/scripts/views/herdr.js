@@ -8,6 +8,7 @@ import { installLibrary } from "./library-actions.js";
 import { sessionSources } from "./library-search.js";
 import { icon, libraryGroups, renderChat } from "./library-groups.js";
 import { changeCards, changeRelativePath, prepareChangeButtons } from "./herdr-changes.js";
+import { installSwarmPanel, nativeRun, groupRun } from "./swarm-panel.js";
 import { hiveBusy, hiveProgress, openHive, renderHive, swarmCalls, swarmResult } from "./hive.js";
 import {
   escapeHtml,
@@ -1086,6 +1087,7 @@ export function initHerdrView(container, hooks = {}) {
         <div class="session-list" id="herdr-session-list"></div>
       </aside>
 
+      <div class="harness-workspace">
       <div class="harness-main">
         <div class="harness-topbar">
           <div class="harness-breadcrumb">
@@ -1093,9 +1095,10 @@ export function initHerdrView(container, hooks = {}) {
             <span class="tag" id="herdr-active-agent" style="display:none;"></span>
             <span class="tag" id="herdr-ws-tag">STREAM: idle</span>
           </div>
+          <button type="button" class="btn btn-sm" id="swarm-open" aria-controls="swarm-panel" aria-expanded="false">
+            ${icon("members",15)} <span>Swarm</span><small></small>
+          </button>
         </div>
-
-        <details class="swarm-call native-members" hidden><summary></summary><div></div></details>
         <div class="herdr-log-box" id="herdr-chat-pane"></div>
         <div class="subpanel-scroll is-hidden" id="herdr-subpanel-pane"></div>
 
@@ -1127,6 +1130,8 @@ export function initHerdrView(container, hooks = {}) {
             <div class="model-popover is-hidden" id="herdr-slash-menu" style="max-height:240px;overflow-y:auto;"></div>
           </div>
         </div>
+      </div>
+      <aside id="swarm-panel" hidden aria-label="Swarm"></aside>
       </div>
     </div>
   `;
@@ -1175,12 +1180,10 @@ export function initHerdrView(container, hooks = {}) {
   const chatHistoryDetailBySessionId = new Map();
   const chatHistoryLoaded = new Set();
   let historySessions = [];
-  const membersEl = container.querySelector(".native-members");
+  let swarm;
   const memberGroups = new Map();
   const memberIds = new Map();
   const memberCounts = new Map();
-  let memberKey = "";
-  let memberSignature = "";
 
   function indexMembers(rows) {
     memberGroups.clear();
@@ -1201,92 +1204,9 @@ export function initHerdrView(container, hooks = {}) {
     // Claude sidechains can reuse the root session ID.
     for (const row of rows) memberIds.delete(conversationKey(row, "past:" + row.id));
     if (memberIds.has(resumeKey)) resumeKey = memberIds.get(resumeKey);
-    paintMembers();
+    swarm?.sync();
   }
 
-  function paintMembers() {
-    const sid = store.herdr.selectedSessionId;
-    const session = activeSubView === "chat" && sid ? sessionFor(sid) : null;
-    const key = session ? conversationKey(session, sid) : "";
-    const children = memberGroups.get(key);
-    membersEl.hidden = !children;
-    if (memberKey !== key) {
-      membersEl.open = false;
-      membersEl.lastElementChild.replaceChildren();
-      memberSignature = "";
-      memberKey = key;
-    }
-    if (!children) return;
-    const flat = [];
-    function visit(rows, depth) {
-      for (const row of rows) {
-        flat.push({row, depth});
-        if (row.children) visit(row.children, depth + 1);
-      }
-    }
-    visit(children, 0);
-    const signature = JSON.stringify(flat.map(({row, depth}) => [row.id, row.updated_at, row.member_name, row.title, depth]));
-    if (signature === memberSignature) return;
-    memberSignature = signature;
-    membersEl.firstElementChild.textContent = "子代理 · " + flat.length + " 位成员";
-    const list = membersEl.lastElementChild;
-    const existing = new Map(Array.from(list.children, node => [node.dataset.id, node]));
-    const nodes = flat.map(({row, depth}) => {
-      const old = existing.get(row.id);
-      const stamp = JSON.stringify([row.updated_at,row.member_name,row.title,depth]);
-      if (old?.dataset.stamp === stamp) return old;
-      const node = document.createElement("details");
-      node.dataset.id = row.id;
-      node.dataset.stamp = stamp;
-      node.style.marginInlineStart = Math.min(depth, 5) * 14 + "px";
-      const summary = document.createElement("summary");
-      const name = row.member_name || agentDisplayName(row.agent, agentsCatalog);
-      const task = row.title !== row.session_id && row.title !== name ? row.title : "";
-      const label = document.createElement("span");
-      label.textContent = [name, task].filter(Boolean).join(" · ");
-      const time = document.createElement("time");
-      time.textContent = formatSessionStamp(row.updated_at);
-      summary.append(label, time);
-      summary.title = [label.textContent, row.model, time.textContent].filter(Boolean).join(" · ");
-      const body = document.createElement("div");
-      node.append(summary, body);
-      node.open = !!old?.open;
-      let loaded = false;
-      node.ontoggle = () => {
-        if (node.open && !loaded) load();
-      };
-      async function load(page) {
-        loaded = true;
-        body.textContent = "正在读取子代理记录…";
-        try {
-          const result = await api.getAgentSession(row.path, page?.next_limit, page?.snapshot_end);
-          if (!node.isConnected) return;
-          if (!result?.detail?.turns?.length) throw new Error();
-          const bodies = [];
-          const html = result.detail.turns.map(turn => renderTurnHtml(turn, bodies, false)).join("");
-          const fragment = timelineFragment(html, bodies);
-          fragment.querySelectorAll(".msg-actions").forEach(el => el.remove());
-          body.replaceChildren(fragment);
-          if (result.page?.next_limit) {
-            const more = document.createElement("button");
-            more.className = "btn btn-sm";
-            more.type = "button";
-            more.textContent = "加载更早的子代理记录";
-            more.onclick = () => load(result.page);
-            body.prepend(more);
-          } else if (result.page?.byte_clipped) body.prepend("仅显示最近记录");
-        } catch {
-          loaded = false;
-          body.textContent = "暂无可读记录，收起后展开可重试";
-        }
-      };
-      return node;
-    });
-    list.replaceChildren(...nodes);
-  }
-  membersEl.addEventListener("toggle", ({target}) => {
-    if (target.open && target.classList.contains("tl-node")) showTimelineBody(target);
-  }, true);
   let historyLoadedAt = 0;
   const customAgentIconByType = new Map();
   const collapsedFolders = loadCollapsedFolders();
@@ -1371,7 +1291,18 @@ export function initHerdrView(container, hooks = {}) {
       }
       rows.set(key, {key,sid, session:branch ? {...session,branch} : session, source:"对话", time,created,path});
     }
-    for (const h of historySessions) add(h, "past:" + h.id);
+    // Bound group transcripts belong in the group. Preserve a manually
+    // opened history row and any separately registered conversation.
+    const groupSessions = new Set();
+    for (const room of store.muse.swarm_rooms || []) {
+      for (const m of room.members || []) {
+        if (m.agent_session_id) groupSessions.add(catalogKey(m.agent_type)+":"+m.agent_session_id);
+      }
+    }
+    for (const h of historySessions) {
+      const sid="past:"+h.id;
+      if (inUse(sid) || !groupSessions.has(conversationKey(h,sid))) add(h,sid);
+    }
     for (const s of store.herdr.agentSessions) if (!memberIds.has(conversationKey(s, s.id))) add(s, s.id);
     for (const row of rows.values()) row.sources = sessionSources(files.get(row.key) || []);
     return [...rows.values()].sort((a,b) => b.time - a.time);
@@ -1606,6 +1537,7 @@ export function initHerdrView(container, hooks = {}) {
   }
   function quoteReference(text) {
     const box = activeSubView === "new_chat" ? subpanelPaneEl.querySelector("#new-chat-prompt") :
+      activeSubView.startsWith("swarm:") ? subpanelPaneEl.querySelector("#swarm-input") :
       activeSubView === "chat" && sessionFor(composerSid) ? promptInput : null;
     if (!box || box.disabled) return false;
     const excerpt = text.split(/\r?\n/).map(line => "> "+line).join("\n");
@@ -1826,7 +1758,6 @@ export function initHerdrView(container, hooks = {}) {
     library.topState();
     const isChat = effectiveView === "chat";
     const isOrch = effectiveView === "chief" || effectiveView.startsWith("swarm:");
-    if (!isChat) membersEl.hidden = true;
     chatPaneEl.classList.toggle("is-hidden", !isChat);
     composerWrapEl.classList.toggle("is-hidden", !isChat);
     subpanelPaneEl.classList.toggle("is-hidden", isChat);
@@ -1860,6 +1791,7 @@ export function initHerdrView(container, hooks = {}) {
         activeTitleEl.textContent = navDef?.sub || navDef?.label || "";
       }
       renderSubpanel(effectiveView);
+      swarm?.sync();
     } else {
       for (const btn of navListEl.querySelectorAll(".harness-nav-item")) {
         btn.classList.toggle("is-active", btn.dataset.subview === "chat");
@@ -1932,6 +1864,7 @@ export function initHerdrView(container, hooks = {}) {
     if (next.docs) store.muse.docs = next.docs;
     store.muse.online = true;
     store.muse.error = "";
+    swarm?.sync();
   }
 
   function renderOrchestratorSidebar() {
@@ -2311,7 +2244,7 @@ export function initHerdrView(container, hooks = {}) {
       // Terminal deltas and edited prompts can mutate an existing log entry.
       rows.push({ entry, index, content: entry._pending ? null : entry.content });
     });
-    for (const call of swarmCalls(store.muse.swarm_rooms, sid)) {
+    for (const call of swarmCalls(store.muse.swarm_rooms, terminalHasTranscript!==null ? "terminal:"+sid : sid)) {
       const at = rows.findIndex(r => (r.call?.created_at_ms || r.entry?.timestamp_ms ||
         Date.parse(r.turn?.timestamp)) > call.created_at_ms);
       const row = {call, content:JSON.stringify([call.updated_at_ms, call.messages.length, call.hive.steps])};
@@ -2478,7 +2411,7 @@ export function initHerdrView(container, hooks = {}) {
       termSession ? (termSession.is_live ? "terminal" : "readonly") : "chat");
     oldRunNote.hidden = !legacyRun(sid);
     const displaySession = chatSession || (pastEntry && {id: sid, agent: pastEntry.agent, model: detailsBySessionId.get(sid)?.model || pastEntry.model});
-    paintMembers();
+    swarm?.sync();
     setApprovalSession(composerSid);
     controls.update({sid: composerSid, chat: chatSession, past: pastEntry, term: termSession,
       connection: sid === subscribedSessionId ? store.herdr.wsStatus : termSession?.is_live ? "error" : "idle",
@@ -3733,9 +3666,15 @@ export function initHerdrView(container, hooks = {}) {
     if (row) {
       const sid = row.dataset.sid || row.dataset.past;
       const showMembers = e.target.closest("[data-chat-members]");
-      const close = membersEl.open && store.herdr.selectedSessionId === sid && activeSubView === "chat";
+      if (showMembers && swarm.isOpen() && activeSubView==="chat" && store.herdr.selectedSessionId===sid) {
+        swarm.close();
+        return;
+      }
       selectSession(sid);
-      if (showMembers && !membersEl.hidden) membersEl.open = !close;
+      if (showMembers) {
+        const session=sessionFor(sid);
+        swarm.open(session ? "native:"+conversationKey(session,sid) : null,"members");
+      }
       return;
     }
     const termRow = e.target.closest(".conv-row[data-term]");
@@ -4223,7 +4162,7 @@ export function initHerdrView(container, hooks = {}) {
 
   api.listen("herdr-session-bound", ({payload}) => {
     if (bindNativeSession(payload?.session_id,payload?.agent_session_id)) {
-      paintMembers();
+      swarm?.sync();
       renderSidebar();
       notifyStore("herdr");
     }
@@ -4578,13 +4517,14 @@ export function initHerdrView(container, hooks = {}) {
     renderOrchestratorSidebar();
   }
   function launchHive(initial, input, origin) {
-    const original = input.value;
+    const original = input?.value;
     const group = origin?.startsWith("swarm:");
     const fresh = !origin;
     const sid = fresh ? NEW_FILES : origin;
-    if (!group && attachments.has(sid)) return attachments.warn(sid, "蜂巢不接收聊天附件，请先移除或发到单人对话。");
-    const directory = group ? roomById(origin.slice(6))?.project_dir : selectedLocalProject();
-    const agent = selectedNewChatAgent;
+    if (input && !group && attachments.has(sid)) return attachments.warn(sid, "蜂巢不接收聊天附件，请先移除或发到单人对话。");
+    const directory = group ? roomById(origin.slice(6))?.project_dir :
+      origin && origin!=="chief" || activeSubView==="new_chat" ? selectedLocalProject() : null;
+    const agent = selectedNewChatAgent || getEnabledAgents()[0]?.agent_type;
     let created;
     openHive({
       initial, folders:projectFolders, directory, requireProject:!directory,
@@ -4600,17 +4540,19 @@ export function initHerdrView(container, hooks = {}) {
         return created.id;
       },
       onCreated(room) {
-        if (fresh && newChatDraft === original) {
+        if (input && fresh && newChatDraft === original) {
           newChatDraft = "";
           if (input.isConnected) input.value = "";
-        } else if (group && input.value === original) {
+        } else if (input && group && input.value === original) {
           input.value = "";
           input.dispatchEvent(new Event("input"));
-        } else if (!fresh && !group && drafts.get(origin) === original) setDraft(origin, "");
+        } else if (input && !fresh && !group && drafts.get(origin) === original) setDraft(origin, "");
         mergeHive(room);
-        if (fresh && input.isConnected && activeSubView === "new_chat" && !newChatDraft) selectSession(created.id);
+        if (fresh && (!input || input.isConnected && activeSubView === "new_chat" && !newChatDraft)) selectSession(created.id);
         else if (group && activeSubView === origin) subpanelPaneEl.__orchPaintSwarmFeed?.();
         else renderConversation();
+        if (!input && swarmScope().origin === room.hive.origin) swarm.open(room.id,"board");
+        else swarm.sync();
       },
     });
   }
@@ -4962,5 +4904,60 @@ export function initHerdrView(container, hooks = {}) {
     renderSidebar();
   }
 
-  return { refresh, selectSession:openById, switchToNewChat, openChief, openSwarmRoom, renderConversation, quickEntries:library.quickEntries };
+  function swarmScope() {
+    const sid=activeSubView==="chat" && store.herdr.selectedSessionId;
+    const session=sid && sessionFor(sid);
+    const term=sid && !session && store.herdr.sessions.find(t=>t.id===sid);
+    const info=term && transcriptInfoBySessionId.get(sid);
+    const room=activeSubView.startsWith("swarm:") && roomById(activeSubView.slice(6));
+    const origin=room || activeSubView==="chief" ? activeSubView : term ? "terminal:"+sid : sid || null;
+    const key=session ? conversationKey(session,sid) :
+      info?.session_id ? catalogKey(term.agent)+":"+info.session_id : sid;
+    const title=session ? conversationTitle(session,sid) :
+      room?.title || term?.title || (activeSubView==="new_chat" ? "新对话" : activeTitleEl.textContent || "Swarm");
+    const sources=new Map();
+    function add(owner,name,cwd) {
+      if (memberGroups.has(owner)) sources.set(owner,{key:owner,title:name,cwd});
+    }
+    if (key) add(key,title,session?.cwd || term?.project);
+    if (room) for (const m of room.members || []) {
+      if (m.agent_session_id) add(catalogKey(m.agent_type)+":"+m.agent_session_id,m.display_name,room.project_dir);
+    }
+    const calls=origin ? swarmCalls(store.muse.swarm_rooms,origin) : [];
+    const total=[...sources.keys()].reduce((n,k)=>n+memberCounts.get(k),room?.members?.length || 0)
+      +calls.reduce((n,r)=>n+r.members.length,0);
+    return {
+      owner:origin || activeSubView,title,total,origin,canQuote:!!session || !!room && !room.hive,
+      runs:()=>[
+        ...(room ? [room.hive ? room : groupRun(room)] : []),
+        ...Array.from(sources.values(),source=>nativeRun(source,memberGroups.get(source.key),
+          agent=>agentDisplayName(agent,agentsCatalog))),
+        ...calls,
+      ],
+    };
+  }
+
+  swarm=installSwarmPanel(container,{
+    scope:swarmScope, avatar:type=>agentSvg(type,customAgentIconByType),
+    markdown:renderSafeMarkdown, stamp:formatSessionStamp, showBody:showTimelineBody,
+    transcript(turns) {
+      const bodies=[];
+      const html=turns.map(turn=>renderTurnHtml(turn,bodies,false)).join("");
+      const fragment=timelineFragment(html,bodies);
+      fragment.querySelectorAll(".msg-actions").forEach(el=>el.remove());
+      return fragment;
+    },
+    quote:quoteReference,
+    copyCode:btn=>copyMessage(btn,btn.closest(".md-code-block")?.querySelector("pre code")?.textContent),
+    launch:()=>launchHive("",null,swarmScope().origin),
+    refresh:()=>{historyLoadedAt=0;return refresh();},
+    update(room) {
+      mergeHive(room);
+      if (activeSubView==="chat") renderConversation();
+      else if (activeSubView.startsWith("swarm:")) subpanelPaneEl.__orchPaintSwarmFeed?.();
+    },
+  });
+  swarm.sync();
+
+  return { refresh, openSwarmPanel:()=>swarm.open(), selectSession:openById, switchToNewChat, openChief, openSwarmRoom, renderConversation, quickEntries:library.quickEntries };
 }

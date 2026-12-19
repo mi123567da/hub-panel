@@ -88,7 +88,8 @@ async function run() {
     assert.match(await same.first().getAttribute("title"), /面板/);
     assert.match(await same.last().getAttribute("title"), /历史/);
     await rows.first().click();
-    await page.getByText("子代理 · 1 位成员", {exact:true}).waitFor();
+    await page.locator("#swarm-open").click();
+    await page.locator("#swarm-panel [data-open-record]").waitFor();
     assert.deepEqual(errors, []);
     console.log("Sidebar titles, timestamps, native session identity and child grouping passed");
   } finally {

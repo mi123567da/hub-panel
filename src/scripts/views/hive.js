@@ -1,8 +1,8 @@
 import { api } from "../api.js";
 import { escapeHtml as esc, formatTime } from "../store.js";
 
-const LABELS = { execute: "主执行", verify: "独立复核", proposal: "独立提案", summary: "核对汇总", question: "定向答复" };
-const STATUS = { pending: "等待", working: "进行中", done: "已回复", skipped: "已跳过", failed: "失败", interrupted: "已中断" };
+const LABELS = { group:"群聊", subagent:"子代理", execute: "主执行", verify: "独立复核", proposal: "独立提案", summary: "核对汇总", question: "定向答复" };
+const STATUS = { recorded:"有记录", idle:"空闲", running:"进行中", completed:"已完成", pending: "等待", working: "进行中", done: "已回复", skipped: "已跳过", failed: "失败", interrupted: "已中断" };
 const key = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
 const roomUi = new Map();
 const pending = step => ["pending", "working"].includes(step.status);
@@ -155,7 +155,8 @@ export function swarmResult(room, markdown) {
       ${step.error ? esc(step.error) : reply && reply !== final ? markdown(reply.content) : ""}</details>`;
   }).join("");
   return `<section class="swarm-call" data-swarm-call="${esc(room.id)}">
-    <strong>/swarm · ${esc(room.goal)}</strong>
+    <header><strong>/swarm · ${esc(room.goal)}</strong>
+      <button type="button" class="btn btn-sm" data-open-swarm-call="${esc(room.id)}">打开 Swarm</button></header>
     <details><summary>${room.members.length} 位成员 · ${esc(hiveProgress(room))}</summary>
       <div>${esc(room.project_dir)}</div>${steps}</details>
     ${final ? `<div class="md-body"><b>${esc(final.sender_name)}</b>${markdown(final.content)}</div>` : ""}
@@ -163,9 +164,26 @@ export function swarmResult(room, markdown) {
 }
 
 function label(room, key) {
-  return room.members.find(m => m.agent_type === key)?.display_name || key;
+  return room.members.find(m => (m.key || m.agent_type) === key)?.display_name || key;
 }
 function stateTag(s) { return `<span class="hive-state" data-state="${esc(s.status)}">${esc(STATUS[s.status] || s.status)}</span>`; }
+function nativeHtml(room, tab, avatar, stamp) {
+  const rows = [...room.members];
+  const board = tab === "board", flow = tab === "flow";
+  if (board) rows.sort((a,b) => b.record.updated_at - a.record.updated_at);
+  const tree = flow ? `<div class="hive-root">${esc(room.title)}</div>` : "";
+  return tree + rows.map(m => {
+    const time = stamp(m.record.updated_at);
+    const details = [m.agent_type, m.model, m.parentName && "来自 "+m.parentName].filter(Boolean).join(" · ");
+    const indent = flow ? Math.min(5,m.depth+1) : 0;
+    return `<button type="button" class="hive-person hive-record" data-open-record="${esc(m.key)}" data-depth="${m.depth}"
+      style="--depth:${indent}" title="${esc([m.display_name,m.role,details,time].filter(Boolean).join(" · "))}">
+      <span>${avatar(m.agent_type)}<strong>${esc(m.display_name)}</strong>${stateTag(m)}</span>
+      ${m.role ? `<span class="hive-task">${esc(m.role)}</span>` : ""}
+      <small><span>${esc(details)}</span><time>${esc(time)}</time></small>
+    </button>`;
+  }).join("");
+}
 function membersHtml(room, avatar) {
   return room.members.map(m => {
     const steps = room.hive.steps.filter(s => s.agent === m.agent_type);
@@ -177,6 +195,11 @@ function membersHtml(room, avatar) {
   }).join("");
 }
 function flowHtml(room) {
+  if (room.hive.mode === "group") {
+    return `<div class="hive-flow"><strong>${esc(room.title)}</strong><span aria-hidden="true">↓</span>
+      <div class="hive-branches">${room.members.map(m=>`<div class="hive-node"><strong>${esc(m.display_name)}</strong>
+        <small>${esc(m.role)}</small>${stateTag(m)}</div>`).join("")}</div></div>`;
+  }
   const steps = room.hive.steps;
   const branch = steps.filter(s => ["execute", "proposal"].includes(s.kind));
   const node = s => `<button type="button" class="hive-node" data-reply="${esc(s.reply_id || "")}" ${s.reply_id ? "" : "disabled"}>
@@ -193,7 +216,7 @@ function flowHtml(room) {
 function boardHtml(room, md) {
   const messages = room.messages.map(m => {
     const step = room.hive.steps.find(s => s.reply_id === m.id);
-    const to = m.sender_type === "system" ? "" : m.mentions.map(k => label(room,k)).join("、");
+    const to = m.sender_type === "system" ? "" : (m.mentions || []).map(k => label(room,k)).join("、");
     return `<article class="hive-event" data-id="${esc(m.id)}" data-type="${esc(m.sender_type)}">
       <header><strong>${esc(m.sender_name)}</strong>${to ? " → " + esc(to) : ""}
         ${step ? `<span class="tag">${esc(LABELS[step.kind])}</span>` : ""}
@@ -203,13 +226,17 @@ function boardHtml(room, md) {
   }).join("");
   const notices = room.hive.steps.filter(s => s.error && s.status !== "failed").map(s =>
     `<p class="hive-warning">${esc(LABELS[s.kind])} · ${esc(s.error)}</p>`).join("");
-  return messages + notices;
+  return messages + notices || '<p class="hive-caption">还没有群聊消息</p>';
 }
 
-export function renderHive(pane, room, { avatar, markdown, onUpdate }) {
+export function renderHive(pane, room, { avatar, markdown, onUpdate, tab, readRecord, stamp }) {
+  const native = room.hive.mode === "native";
+  const projected = native || room.hive.mode === "group";
+  const mode = {native:"子代理",group:"群聊",review:"执行复核",parallel:"独立提案"}[room.hive.mode] || "协作";
   let ui = roomUi.get(room.id);
   if (!ui) {ui = {tab:"board", text:"", target:"", sending:false, error:""}; roomUi.set(room.id,ui);}
-  if (pane.querySelector(".hive-shell")?.dataset.room === room.id) {
+  if (tab) ui.tab=tab;
+  if (!tab && pane.querySelector(".hive-shell")?.dataset.room === room.id) {
     pane.__orchPaintSwarmFeed?.();
     return;
   }
@@ -217,24 +244,32 @@ export function renderHive(pane, room, { avatar, markdown, onUpdate }) {
     <div class="hive-header">
       <div class="hive-tabs">${[["board","看板"],["members","成员"],["flow","任务流"]].map(([key, title]) =>
         `<button class="tab-btn" type="button" data-hive-tab="${key}">${title}</button>`).join("")}</div>
-      <div class="hive-meta">本机 · ${room.hive.mode === "review" ? "执行复核" : "独立提案"} <strong id="hive-progress"></strong></div>
+      <div class="hive-meta">${mode} <strong class="hive-progress"></strong></div>
     </div>
-    <div class="hive-context"><span title="${esc(room.project_dir)}">${esc(room.project_dir)}</span><span id="hive-current"></span></div>
-    <section id="hive-feed"></section>
-    <form id="hive-compose">
+    <div class="hive-context"><span title="${esc(room.project_dir)}">${esc(room.project_dir)}</span><span class="hive-current"></span></div>
+    <section class="hive-feed"></section>
+    <form class="hive-compose" ${projected ? "hidden" : ""}>
       <textarea class="harness-textarea" rows="2" aria-label="蜂巢消息" maxlength="2000" placeholder="只记录到看板。要唤醒成员，请在下方点名。"></textarea>
       <div class="hive-toolbar"><select class="input" aria-label="发送给">
         <option value="">只记录 · 不调用模型</option>
         ${room.members.map(m => `<option value="${esc(m.agent_type)}">@${esc(m.display_name)}</option>`).join("")}
       </select><span role="alert"></span><button class="btn btn-sm btn-primary">记录</button></div>
     </form></div>`;
-  const q = sel => pane.querySelector(sel), feed = q("#hive-feed"), form=q("#hive-compose");
+  const q = sel => pane.querySelector(sel), feed = q(".hive-feed"), form=q(".hive-compose");
   const input = form.querySelector("textarea"), recipient = form.querySelector("select"), send = form.querySelector("button");
   input.value = ui.text;
   recipient.value = ui.target;
-  let current = room, previous = "", lastTab = "";
+  let current = room, previous = "", lastTab = "", reading = "", backTop = 0;
+  function back() {
+    const key=reading;
+    reading="";
+    previous="";
+    paint();
+    feed.scrollTop=backTop;
+    [...feed.querySelectorAll("[data-open-record]")].find(el=>el.dataset.openRecord===key)?.focus({preventScroll:true});
+  }
   function controls() {
-    if (!form.isConnected) return;
+    if (projected || !form.isConnected) return;
     if (input.value !== ui.text) input.value = ui.text;
     if (recipient.value !== ui.target) recipient.value = ui.target;
     const active = hiveBusy(current);
@@ -248,24 +283,39 @@ export function renderHive(pane, room, { avatar, markdown, onUpdate }) {
     if (!feed.isConnected) return;
     current = onUpdate() || current;
     const steps = current.hive.steps;
-    const signature = JSON.stringify([ui.tab, current.messages.length, steps.map(s => s.status)]);
+    const signature = JSON.stringify([ui.tab, current.messages.length, current.messages.at(-1)?.id,
+      steps.map(s => [s.status,s.error,s.reply_id]),
+      current.members.map(m=>[m.key,m.display_name,m.role,m.status,m.model,m.parent,m.depth,m.record?.updated_at])]);
     controls();
     if (signature === previous) return;
     previous = signature;
-    q("#hive-progress").textContent = hiveProgress(current);
-    q("#hive-current").textContent = steps.filter(s => s.status === "working")
+    q(".hive-progress").textContent = projected ? current.members.length + " 位成员" : hiveProgress(current);
+    q(".hive-current").textContent = steps.filter(s => s.status === "working")
       .map(s => label(current,s.agent) + " · " + LABELS[s.kind]).join("  /  ");
     pane.querySelectorAll("[data-hive-tab]").forEach(b => b.classList.toggle("is-active", b.dataset.hiveTab === ui.tab));
+    if (reading && current.members.some(m=>m.key===reading)) return;
+    reading="";
     const nearEnd = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 60;
     const top = feed.scrollTop;
-    feed.innerHTML = ui.tab === "board" ? boardHtml(current,markdown) :
+    feed.innerHTML = native ? nativeHtml(current,ui.tab,avatar,stamp) : ui.tab === "board" ? boardHtml(current,markdown) :
       ui.tab === "members" ? membersHtml(current, avatar) : flowHtml(current);
-    feed.scrollTop = ui.tab === "board" && (nearEnd || lastTab !== ui.tab) ? feed.scrollHeight : (lastTab === ui.tab ? top : 0);
+    feed.scrollTop = !native && ui.tab === "board" && (nearEnd || lastTab !== ui.tab) ? feed.scrollHeight : (lastTab === ui.tab ? top : 0);
     lastTab = ui.tab;
   }
   pane.__orchPaintSwarmFeed = paint;
-  pane.querySelectorAll("[data-hive-tab]").forEach(b => b.onclick = () => {ui.tab=b.dataset.hiveTab; paint();});
+  pane.querySelectorAll("[data-hive-tab]").forEach(b => b.onclick = () => {ui.tab=b.dataset.hiveTab; if (reading) {reading="";previous="";} paint();});
   feed.onclick = e => {
+    if (reading && e.target.closest("[data-back]")) return back();
+    const key = e.target.closest("[data-open-record]")?.dataset.openRecord;
+    if (native && key) {
+      const member = current.members.find(m=>m.key===key);
+      if (!member) return;
+      reading=key;
+      backTop=feed.scrollTop;
+      readRecord(feed,member);
+      feed.querySelector("[data-back]")?.focus({preventScroll:true});
+      return;
+    }
     const id = e.target.closest("[data-reply]")?.dataset.reply;
     if (!id) return;
     ui.tab="board"; paint();
@@ -278,7 +328,7 @@ export function renderHive(pane, room, { avatar, markdown, onUpdate }) {
   };
   form.onsubmit = async e => {
     e.preventDefault();
-    if (ui.sending || !ui.text.trim() || send.disabled) return;
+    if (projected || ui.sending || !ui.text.trim() || send.disabled) return;
     const raw=ui.text, target=ui.target;
     if (ui.retry?.raw !== raw || ui.retry?.target !== target) ui.retry={raw,target,key:key()};
     ui.sending=true; ui.error=""; controls();
