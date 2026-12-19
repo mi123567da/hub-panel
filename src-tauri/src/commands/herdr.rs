@@ -2014,7 +2014,7 @@ pub(crate) fn find_agent_executable(agent: &str) -> Option<String> {
         "codex" => command_on_path("codex"),
         "omp" => command_on_path("omp"),
         "antigravity" => command_on_path("agy").or_else(|| {
-            let bin = super::magpie::resolve_agy_binary();
+            let bin = super::agents::agy::resolve_agy_binary();
             bin.is_file().then(|| bin.to_string_lossy().into_owned())
         }).or_else(|| command_on_path("antigravity")),
         "claude" => command_on_path("claude"),
@@ -2094,14 +2094,6 @@ pub async fn herdr_list_agents(state: State<'_, AppState>) -> Result<Value, Stri
     Ok(json!(rows))
 }
 
-fn persist_config(state: &AppState, cfg: &crate::models::HubConfig) -> Result<(), String> {
-    if let Some(parent) = state.config_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
-    }
-    let json = serde_json::to_string_pretty(cfg).map_err(|e| format!("序列化配置失败: {e}"))?;
-    std::fs::write(&state.config_path, json).map_err(|e| format!("写入配置文件失败: {e}"))
-}
-
 fn slugify_agent_id(name: &str) -> String {
     let mut slug = String::new();
     for ch in name.trim().to_lowercase().chars() {
@@ -2144,7 +2136,7 @@ pub async fn herdr_add_custom_agent(
             name,
             command,
         });
-        persist_config(&state, &cfg)?;
+        super::persist_config(&state, &cfg)?;
     }
     Ok(json!({ "ok": true, "id": id }))
 }
@@ -2159,7 +2151,7 @@ pub async fn herdr_remove_custom_agent(
         let mut cfg = state.config.write().await;
         cfg.custom_agents.retain(|c| c.id != id);
         cfg.agent_disabled.retain(|d| normalize_agent_key(d) != id);
-        persist_config(&state, &cfg)?;
+        super::persist_config(&state, &cfg)?;
     }
     Ok(json!({ "ok": true }))
 }
@@ -2187,7 +2179,7 @@ pub async fn herdr_set_agent_enabled(
         if !enabled {
             cfg.agent_disabled.push(key.clone());
         }
-        persist_config(&state, &cfg)?;
+        super::persist_config(&state, &cfg)?;
     }
     Ok(json!({ "ok": true, "agent": key, "enabled": enabled }))
 }

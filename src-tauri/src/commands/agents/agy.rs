@@ -2,10 +2,24 @@
 //! (`gemini-4-neon-high`), so there is no separate thinking control.
 
 use super::{CatalogModel, CatalogResult, TurnSpec};
-#[cfg(test)]
-use super::adapter_for;
 use crate::commands::herdr::AgentTurnResult;
 use std::path::Path;
+
+pub(crate) fn resolve_agy_binary() -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+            let candidate = std::path::PathBuf::from(local_app)
+                .join("agy")
+                .join("bin")
+                .join("agy.EXE");
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    std::path::PathBuf::from("agy")
+}
 
 pub struct Agy;
 

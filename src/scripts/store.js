@@ -4,12 +4,6 @@ export const DEFAULT_CONFIG = {
   herdr_hc_path: "",
   agent_disabled: [],
   custom_agents: [],
-  magpie_url: "http://127.0.0.1:3425",
-  magpie_token: "magpie",
-  aria2_rpc_url: "http://127.0.0.1:6800/jsonrpc",
-  aria2_secret: "",
-  aria2_download_dir: "",
-  aria2_split: 16,
   theme: "auto",
 };
 
@@ -36,33 +30,6 @@ export const store = {
     selectedSessionId: null,
     logsBySession: new Map(),
     wsStatus: "idle",
-  },
-  magpie: {
-    online: false,
-    error: "",
-    items: [],
-    models: [],
-    modelsFetchedAtMs: 0,
-    lowestRemainingPct: null,
-    usage: null,
-    history: [],
-    fetchedAtMs: 0,
-    showDisabled: false,
-  },
-  aria2: {
-    online: false,
-    error: "",
-    stat: {
-      download_speed: 0,
-      upload_speed: 0,
-      num_active: 0,
-      num_waiting: 0,
-      num_stopped: 0,
-    },
-    active: [],
-    waiting: [],
-    stopped: [],
-    filter: "all",
   },
   muse: {
     chief_name: "中枢",
@@ -105,11 +72,16 @@ export function notifyStore(topic = "all") {
   }
 }
 
+// Old builds also cached connection secrets. Retain only shell settings.
+function shellConfig(cfg) {
+  return Object.fromEntries(Object.keys(DEFAULT_CONFIG).map(key=>[key,cfg?.[key] ?? DEFAULT_CONFIG[key]]));
+}
+
 export function readLocalConfig() {
   try {
     const raw = localStorage.getItem(LS_CONFIG_KEY);
     if (!raw) return { ...DEFAULT_CONFIG };
-    return { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+    return shellConfig(JSON.parse(raw));
   } catch {
     return { ...DEFAULT_CONFIG };
   }
@@ -117,15 +89,14 @@ export function readLocalConfig() {
 
 export function writeLocalConfig(cfg) {
   try {
-    localStorage.setItem(LS_CONFIG_KEY, JSON.stringify(cfg));
+    localStorage.setItem(LS_CONFIG_KEY, JSON.stringify(shellConfig(cfg)));
   } catch {
     // Ignore storage quota errors in restricted WebView contexts
   }
 }
 
 export async function savePartialConfig(api, patch) {
-  const next = { ...store.config, ...patch };
-  const saved = await api.saveConfig(next);
+  const saved = await api.saveConfig(patch);
   store.config = saved;
   writeLocalConfig(saved);
   notifyStore("config");

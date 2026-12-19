@@ -298,7 +298,7 @@ impl super::AgentAdapter for Pi {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{adapter_for, test_support::spec, AgentAdapter};
+    use super::super::{adapter_for, test_support::spec};
     use super::*;
 
     #[test]

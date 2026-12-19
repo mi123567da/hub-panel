@@ -1,5 +1,7 @@
 pub mod commands;
 pub mod models;
+pub mod plugins;
+use plugins::{plugin_configure, plugin_invoke, plugin_list};
 #[cfg(target_os = "windows")]
 mod single_instance;
 #[cfg(target_os = "windows")]
@@ -7,11 +9,6 @@ pub mod win_frame;
 pub mod window_state;
 
 use commands::{
-    aria2::{
-        aria2_add_uri, aria2_control, aria2_get_overview, aria2_open_file,
-        aria2_reveal_in_folder, aria2_set_global_options, fetch_global_stat, pause_all_aria2,
-        spawn_aria2_ws_loop,
-    },
     attachments::{herdr_stage_attachment, herdr_read_attachment, herdr_save_attachment, herdr_put_attachment},
     herdr::{
         herdr_agent_catalog, herdr_agent_create, herdr_agent_delete, herdr_agent_list,
@@ -28,7 +25,6 @@ use commands::{
     },
     approvals::{herdr_approval_resolve, herdr_approvals_pending},
     hub_copy_text, hub_load_config, hub_save_config,
-    magpie::{fetch_lowest_quota_pct, magpie_get_history, magpie_get_quotas, magpie_list_models},
     muse::hive::{hive_start, hive_message},
     muse::{
         muse_add_memory, muse_ask_brain, muse_cancel_plan, muse_clear_chat,
@@ -43,9 +39,7 @@ use commands::{
 use models::{AppState, HubConfig, WindowStatePayload};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 use tauri::{
-    menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, WindowEvent,
 };
@@ -58,16 +52,6 @@ fn load_persisted_config(path: &PathBuf) -> HubConfig {
         }
     }
     HubConfig::default()
-}
-
-fn format_speed(bytes_per_sec: u64) -> String {
-    if bytes_per_sec >= 1024 * 1024 {
-        format!("{:.1} MB/s", bytes_per_sec as f64 / (1024.0 * 1024.0))
-    } else if bytes_per_sec >= 1024 {
-        format!("{:.1} KB/s", bytes_per_sec as f64 / 1024.0)
-    } else {
-        format!("{bytes_per_sec} B/s")
-    }
 }
 
 fn toggle_main_window(app: &AppHandle) {
@@ -135,59 +119,13 @@ fn hub_set_theme(app: AppHandle, dark: bool) {
     }
 }
 
-fn spawn_tray_tooltip_loop(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        let mut tick: u64 = 0;
-        let mut last_quota_text = "Magpie: --".to_string();
-
-        loop {
-            let state = app.state::<AppState>();
-            let cfg = state.config.read().await.clone();
-
-            let aria2_text = match fetch_global_stat(&state.http, &cfg.aria2_rpc_url, &cfg.aria2_secret).await {
-                Ok(stat) => format!(
-                    "aria2: ↓{} | 活跃 {}",
-                    format_speed(stat.download_speed),
-                    stat.num_active
-                ),
-                Err(_) => "aria2: 离线".to_string(),
-            };
-
-            if tick % 6 == 0 {
-                last_quota_text = match fetch_lowest_quota_pct(
-                    &state.http,
-                    &cfg.magpie_url,
-                    Some(&cfg.magpie_token),
-                )
-                .await
-                {
-                    Ok(Some(pct)) => format!("Magpie 最低额度: {pct:.0}%"),
-                    Ok(None) => "Magpie: 无数据".to_string(),
-                    Err(_) => "Magpie: 离线".to_string(),
-                };
-            }
-
-            if let Some(tray) = app.tray_by_id("hub-tray") {
-                let tooltip = format!("Hub Panel\n{aria2_text}\n{last_quota_text}");
-                let _ = tray.set_tooltip(Some(tooltip));
-            }
-
-            tick = tick.wrapping_add(1);
-            tokio::time::sleep(Duration::from_secs(5)).await;
-        }
-    });
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "windows")]
     let Some(instance) = single_instance::claim().expect("无法初始化单实例事件") else {
         return;
     };
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .expect("failed to build reqwest client");
+    let http = plugins::http_client();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -211,9 +149,11 @@ pub fn run() {
             let initial_max = saved_win.is_some_and(|s| s.maximized);
             let initial_dark = initial_cfg.theme == "dark";
 
+            let menu = plugins::menu(app.handle(), &initial_cfg.plugins)?;
             app.manage(AppState {
                 http,
                 config: RwLock::new(initial_cfg),
+                plugin_events: Default::default(),
                 config_path,
                 window_state_path,
                 last_maximized: AtomicBool::new(initial_max),
@@ -235,35 +175,16 @@ pub fn run() {
                 }
             }
 
-            let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-            let pause_aria2_item =
-                MenuItem::with_id(app, "pause_aria2", "暂停全部 aria2 任务", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "彻底退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &pause_aria2_item, &quit_item])?;
-
             let mut tray_builder = TrayIconBuilder::with_id("hub-tray")
                 .menu(&menu)
                 .tooltip("Hub Panel")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_main_window(app),
-                    "pause_aria2" => {
-                        let app_handle = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let state = app_handle.state::<AppState>();
-                            let cfg = state.config.read().await.clone();
-                            let _ = pause_all_aria2(
-                                &state.http,
-                                &cfg.aria2_rpc_url,
-                                &cfg.aria2_secret,
-                            )
-                            .await;
-                        });
-                    }
                     "quit" => {
                         app.exit(0);
                     }
-                    _ => {}
+                    action => plugins::menu_action(app, action),
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -283,9 +204,7 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             single_instance::listen(instance, app.handle().clone())?;
 
-            spawn_tray_tooltip_loop(app.handle().clone());
-            spawn_aria2_ws_loop(app.handle().clone());
-            commands::magpie::spawn_agy_quota_refresh(Some(app.handle().clone()));
+            plugins::start(app.handle());
             commands::muse::spawn_muse_scheduler_loop(app.handle().clone());
             tauri::async_runtime::spawn(commands::herdr::activity_notify_loop(
                 app.handle().clone(),
@@ -361,15 +280,9 @@ pub fn run() {
             commands::project_files::project_files_preview,
             commands::project_files::project_files_revoke,
             hub_set_theme,
-            magpie_get_quotas,
-            magpie_get_history,
-            magpie_list_models,
-            aria2_get_overview,
-            aria2_add_uri,
-            aria2_set_global_options,
-            aria2_open_file,
-            aria2_reveal_in_folder,
-            aria2_control,
+            plugin_list,
+            plugin_configure,
+            plugin_invoke,
             herdr_agent_list,
             herdr_list_agents,
             herdr_set_agent_enabled,

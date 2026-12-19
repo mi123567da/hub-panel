@@ -3,17 +3,15 @@ import { api, isTauriEnv } from "./api.js";
 import {
   DEFAULT_CONFIG,
   escapeHtml,
-  formatSpeed,
-  notifyStore,
   savePartialConfig,
   store,
   subscribeStore,
   writeLocalConfig,
 } from "./store.js";
 import { renderHighlightedMatch } from "./ui-utils.js";
-import { initAria2View } from "./views/aria2.js";
+import { createPluginHost } from "./plugins/host.js";
 import { initHerdrView, isShellSession } from "./views/herdr.js";
-import { initMagpieView } from "./views/magpie.js";
+import { initPluginPanel } from "./views/plugins.js";
 
 const THEME_ORDER = ["auto", "light", "dark"];
 const THEME_META = {
@@ -83,34 +81,9 @@ function initSettingsView(container, onSaved, onThemePick) {
           </div>
         </div>
 
-        <div class="card">
-          <div class="quota-card-head">
-            <span class="quota-account">Magpie Gateway</span>
-            <span class="tag">默认 :3425</span>
-          </div>
-          <div class="form-field">
-            <label for="cfg-magpie-url">服务地址 (Base URL)</label>
-            <input class="input input-mono" id="cfg-magpie-url" name="magpie_url" type="url" />
-          </div>
-          <div class="form-field">
-            <label for="cfg-magpie-token">API Token</label>
-            <input class="input input-mono" id="cfg-magpie-token" name="magpie_token" type="password" placeholder="默认 magpie" />
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="quota-card-head">
-            <span class="quota-account">aria2 JSON-RPC</span>
-            <span class="tag">默认 :6800</span>
-          </div>
-          <div class="form-field">
-            <label for="cfg-aria2-url">RPC 地址</label>
-            <input class="input input-mono" id="cfg-aria2-url" name="aria2_rpc_url" type="url" />
-          </div>
-          <div class="form-field">
-            <label for="cfg-aria2-secret">rpc-secret（仅由 Rust 后端注入）</label>
-            <input class="input input-mono" id="cfg-aria2-secret" name="aria2_secret" type="password" placeholder="留空表示未启用 secret" />
-          </div>
+        <div class="card settings-plugin-link">
+          <div><strong>插件</strong><p>在插件面板管理扩展、服务连接和密钥。</p></div>
+          <button type="button" class="btn btn-sm" data-manage-plugins>管理插件</button>
         </div>
 
         <div class="card" style="grid-column: 1 / -1;">
@@ -289,29 +262,15 @@ function initSettingsView(container, onSaved, onThemePick) {
 
   function syncForm(cfg) {
     form.herdr_hc_path.value = cfg.herdr_hc_path || "";
-    form.magpie_url.value = cfg.magpie_url || "";
-    form.magpie_token.value = cfg.magpie_token || "";
-    form.aria2_rpc_url.value = cfg.aria2_rpc_url || "";
-    form.aria2_secret.value = cfg.aria2_secret || "";
     syncThemeSeg(cfg.theme);
   }
 
   async function save() {
-    const next = {
-      ...store.config,
-      herdr_hc_path: form.herdr_hc_path.value.trim(),
-      magpie_url: form.magpie_url.value.trim() || DEFAULT_CONFIG.magpie_url,
-      magpie_token: form.magpie_token.value.trim(),
-      aria2_rpc_url: form.aria2_rpc_url.value.trim() || DEFAULT_CONFIG.aria2_rpc_url,
-      aria2_secret: form.aria2_secret.value.trim(),
-    };
+    const next = { herdr_hc_path: form.herdr_hc_path.value.trim() };
     saveBtn.disabled = true;
     tipEl.textContent = "";
     try {
-      const saved = await api.saveConfig(next);
-      store.config = saved;
-      writeLocalConfig(saved);
-      notifyStore("config");
+      await savePartialConfig(api, next);
       tipEl.style.color = "var(--success)";
       tipEl.textContent = "配置已持久化";
       await onSaved();
@@ -333,7 +292,7 @@ function initSettingsView(container, onSaved, onThemePick) {
   return { syncForm, syncThemeSeg, loadAgents };
 }
 
-function initQuickSearch({ switchView, openHerdrSession, openChief, openSwarmRoom, quickEntries }) {
+function initQuickSearch({ switchView, openHerdrSession, openChief, openSwarmRoom, quickEntries, pluginEntries }) {
   const backdrop = document.createElement("div");
   backdrop.className = "hub-search-backdrop is-hidden";
   backdrop.innerHTML = `
@@ -360,8 +319,9 @@ function initQuickSearch({ switchView, openHerdrSession, openChief, openSwarmRoo
   function collectEntries(query) {
     const q = query.trim().toLowerCase();
     const out = quickEntries(query.trim()).map(item => ({...item,run:() => {switchView("herdr"); item.run();}}));
-    if (q.startsWith(">")) return out;
+    if (q.startsWith(">")) return [...out,...pluginEntries(q)];
     const searchBody = q && out.pop();
+    out.push(...pluginEntries(q));
 
     for (const s of store.herdr.sessions) {
       const hay = `${s.title} ${s.agent} ${s.project || ""} ${s.model || ""}`.toLowerCase();
@@ -374,18 +334,6 @@ function initQuickSearch({ switchView, openHerdrSession, openChief, openSwarmRoo
             switchView("herdr");
             openHerdrSession(s.id);
           },
-        });
-      }
-    }
-
-    for (const item of store.magpie.items) {
-      const hay = `${item.display_name} ${item.provider} ${item.account} ${item.plan || ""}`.toLowerCase();
-      if (!q || hay.includes(q)) {
-        out.push({
-          kind: "Magpie 额度",
-          title: `${item.display_name || item.provider} · ${item.account}`,
-          sub: item.min_remaining_pct != null ? `最低剩余 ${item.min_remaining_pct.toFixed(0)}%` : item.status,
-          run: () => switchView("magpie"),
         });
       }
     }
@@ -432,19 +380,6 @@ function initQuickSearch({ switchView, openHerdrSession, openChief, openSwarmRoo
             switchView("herdr");
             openChief?.();
           },
-        });
-      }
-    }
-
-    const tasks = [...store.aria2.active, ...store.aria2.waiting, ...store.aria2.stopped];
-    for (const t of tasks) {
-      const hay = `${t.name} ${t.status} ${t.dir || ""}`.toLowerCase();
-      if (!q || hay.includes(q)) {
-        out.push({
-          kind: "aria2 下载",
-          title: t.name,
-          sub: `${t.status} · ${Number(t.progress_pct || 0).toFixed(1)}%`,
-          run: () => switchView("aria2"),
         });
       }
     }
@@ -559,10 +494,6 @@ function initQuickSearch({ switchView, openHerdrSession, openChief, openSwarmRoo
 
 function updateTopBar() {
   const topAgentEl = document.getElementById("top-agent-count");
-  const topQuotaEl = document.getElementById("top-quota-pct");
-  const topAria2El = document.getElementById("top-aria2-speed");
-  const quotaChip = document.getElementById("metric-quota");
-
   if (store.herdr.error) {
     topAgentEl.textContent = "离线";
   } else if (store.herdr.failedChecks) {
@@ -579,26 +510,12 @@ function updateTopBar() {
     topAgentEl.textContent = "连接中";
   }
 
-  if (store.magpie.online && store.magpie.lowestRemainingPct !== null) {
-    const pct = store.magpie.lowestRemainingPct;
-    topQuotaEl.textContent = `${pct.toFixed(0)}%`;
-    quotaChip.classList.toggle("is-danger", pct <= 10);
-    quotaChip.classList.toggle("is-warn", pct > 10 && pct <= 25);
-  } else {
-    topQuotaEl.textContent = store.magpie.online ? "--" : "离线";
-    quotaChip.classList.remove("is-danger", "is-warn");
-  }
-
-  if (store.aria2.online) {
-    topAria2El.textContent = formatSpeed(store.aria2.stat.download_speed);
-  } else {
-    topAria2El.textContent = "离线";
-  }
 }
 
 async function bootstrap() {
   if (!isTauriEnv()) {
     const mockBadge = document.getElementById("mock-badge");
+    mockBadge.classList.remove("is-hidden");
     mockBadge.style.display = "inline-flex";
   }
 
@@ -611,24 +528,25 @@ async function bootstrap() {
 
   const views = {
     herdr: document.getElementById("view-herdr"),
-    magpie: document.getElementById("view-magpie"),
-    aria2: document.getElementById("view-aria2"),
+    plugins: document.getElementById("view-plugins"),
     settings: document.getElementById("view-settings"),
   };
-
-  const aria2Ctrl = initAria2View(views.aria2);
   const herdrCtrl = initHerdrView(views.herdr, {
-    openMagpie: () => switchView("magpie"),
-    openAria2: () => switchView("aria2"),
-    refreshAria2: () => aria2Ctrl.refresh(),
+    openPlugins: id=>switchView("plugins",id),
     openSettings: () => switchView("settings"),
   });
-  const magpieCtrl = initMagpieView(views.magpie, {
-    startAgentChat: (agentType) => {
-      switchView("herdr");
-      herdrCtrl.switchToNewChat(agentType);
-    },
+  function showSwarm() {
+    switchView("herdr");
+    herdrCtrl.openSwarmPanel();
+  }
+  const plugins=createPluginHost({
+    views,switchView,swarm:showSwarm,focusWindow:()=>api.focusWindow(),
+    newChat:agent=>{switchView("herdr");herdrCtrl.switchToNewChat(agent);},
   });
+  const pluginPanel=initPluginPanel(views.plugins,plugins);
+  // An optional extension can load slowly or fail. Start the rest of the
+  // workspace immediately, and let plugins publish their services when ready.
+  void plugins.start().catch((error) => console.warn("插件加载失败", error));
 
   const themeBtn = document.getElementById("btn-theme-toggle");
   const systemDarkQuery =
@@ -639,6 +557,7 @@ async function bootstrap() {
     document.documentElement.dataset.theme = resolved;
     const isDark = resolved === "dark" || (resolved === "auto" && Boolean(systemDarkQuery?.matches));
     api.setNativeTheme(isDark);
+    plugins.emit("theme",{mode:resolved,dark:isDark});
     const meta = THEME_META[resolved] || THEME_META.auto;
     themeBtn.innerHTML = meta.svg;
     themeBtn.title = meta.label;
@@ -676,8 +595,12 @@ async function bootstrap() {
     updateTopBar();
   });
 
-  function switchView(name) {
+  views.settings.querySelector("[data-manage-plugins]").onclick=()=>switchView("plugins");
+  function switchView(name,id) {
+    if (!Object.hasOwn(views,name)) name="plugins";
     store.activeView = name;
+    plugins.emit("view",name);
+    if (name==="plugins") pluginPanel.show(id);
     for (const [key, el] of Object.entries(views)) {
       el.classList.toggle("is-hidden", key !== name);
     }
@@ -692,6 +615,7 @@ async function bootstrap() {
     switchView,
     openHerdrSession: (sid) => herdrCtrl.selectSession(sid),
     quickEntries: herdrCtrl.quickEntries,
+    pluginEntries: plugins.search,
     openChief: () => herdrCtrl.openChief(),
     openSwarmRoom: (rid) => herdrCtrl.openSwarmRoom(rid),
   });
@@ -707,12 +631,11 @@ async function bootstrap() {
     topbarActions.dataset.focused = store.ui.focused ? "true" : "false";
   }
   api.getWindowState().then(applyWindowState);
-  await api.listen("hub-window-state", ({ payload }) => applyWindowState(payload));
+  void api.listen("hub-window-state", ({ payload }) => applyWindowState(payload)).catch(console.warn);
 
   document.querySelector(".rail").addEventListener("click", (e) => {
     if (e.target.closest("[data-open-swarm]")) {
-      switchView("herdr");
-      herdrCtrl.openSwarmPanel();
+      showSwarm();
       return;
     }
     const btn = e.target.closest(".rail-btn[data-view]");
@@ -728,8 +651,7 @@ async function bootstrap() {
     try {
       await Promise.allSettled([
         () => herdrCtrl.refresh(),
-        () => magpieCtrl.refresh(),
-        () => aria2Ctrl.refresh(),
+        () => plugins.refreshAll(),
       ].map(run => Promise.resolve().then(run)));
     } finally {
       if (--refreshCount === 0) refreshBtn.classList.remove("is-spinning");
@@ -744,8 +666,6 @@ async function bootstrap() {
   // Each service schedules its next poll only after the previous one settles.
   // A generation invalidates callbacks from before the window was hidden.
   const pollJobs = [
-    { delay: () => store.aria2.stat.num_active > 0 ? 1200 : 2500, run: () => aria2Ctrl.refresh() },
-    { delay: () => 30000, run: () => magpieCtrl.refresh() },
     { delay: () => 5000, run: () => herdrCtrl.refresh({ automatic: true }) },
   ];
   const pollTimers = new Map();
@@ -777,6 +697,7 @@ async function bootstrap() {
     const visible = store.windowVisible && !document.hidden;
     if (visible === pollingVisible) return;
     pollingVisible = visible;
+    plugins.setVisible(visible);
     const generation = ++pollGeneration;
     for (const timer of pollTimers.values()) clearTimeout(timer);
     pollTimers.clear();

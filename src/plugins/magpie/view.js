@@ -1,20 +1,14 @@
-import { api } from "../api.js";
 import {
-  DEFAULT_CONFIG,
   escapeHtml,
   formatCompactNumber,
   formatTime,
-  notifyStore,
-  savePartialConfig,
-  store,
-  subscribeStore,
-} from "../store.js";
+} from "../../scripts/store.js";
 import {
   formatRelativeCountdown,
   formatShortDateTime,
   isQuotaResetPending,
   isStaleTimestamp,
-} from "../ui-utils.js";
+} from "../../scripts/ui-utils.js";
 import { matchProviderGijinka, openGijinkaCardModal } from "./gijinka-card.js";
 import { createMonoUsageController } from "./usage-mono.js";
 
@@ -50,16 +44,6 @@ function renderWindowBar(win, nowMs = Date.now()) {
       }
     </div>
   `;
-}
-
-function isLoggedInQuotaItem(item) {
-  return (
-    item.enabled !== false &&
-    !item.error &&
-    !item.is_snapshot &&
-    Array.isArray(item.windows) &&
-    item.windows.length > 0
-  );
 }
 
 function groupByProvider(items) {
@@ -175,7 +159,22 @@ function renderAccountBlock(item, nowMs = Date.now()) {
   `;
 }
 
-export function initMagpieView(container, hooks = {}) {
+export const createState = ()=>({
+    online: false,
+    error: "",
+    items: [],
+    models: [],
+    modelsFetchedAtMs: 0,
+    lowestRemainingPct: null,
+    usage: null,
+    history: [],
+    fetchedAtMs: 0,
+    showDisabled: false,
+  });
+
+export function initMagpieView(ctx,state,loadModels) {
+  const container=ctx.root;
+  const urlDefault=ctx.manifest.fields.find(f=>f.key==="url").default;
   container.innerHTML = `
     <div class="view-header">
       <div class="view-title-group">
@@ -255,8 +254,10 @@ export function initMagpieView(container, hooks = {}) {
   let activeMagpieTab = "quotas";
   let currentGroups = [];
   const monoUsage = createMonoUsageController(requestsBodyEl, {
-    loadQuotaHistory: () => api.getMagpieHistory(store.config.magpie_url, store.config.magpie_token),
+    loadQuotaHistory: () => ctx.call("history"),
   });
+  let modal;
+  ctx.onDispose(()=>{monoUsage.dispose();modal?.close();});
   const historyCardEl = container.querySelector("#magpie-history-card");
   const historyBodyEl = container.querySelector("#magpie-history-body");
   const historyBtn = container.querySelector("#magpie-history-btn");
@@ -272,8 +273,9 @@ export function initMagpieView(container, hooks = {}) {
   const offlineCfgBtn = container.querySelector("#magpie-offline-cfg-btn");
 
   function syncInlineInputs() {
-    inlineUrlInput.value = store.config.magpie_url || DEFAULT_CONFIG.magpie_url;
-    inlineTokenInput.value = store.config.magpie_token || "";
+    inlineUrlInput.value = ctx.settings.get().url || urlDefault;
+    inlineTokenInput.value="";
+    inlineTokenInput.placeholder=ctx.settings.get().hasToken ? "已配置，留空保留" : "未配置";
   }
 
   function openInlineConfig() {
@@ -296,14 +298,11 @@ export function initMagpieView(container, hooks = {}) {
     e.preventDefault();
     inlineSaveBtn.disabled = true;
     try {
-      await savePartialConfig(api, {
-        magpie_url: inlineUrlInput.value.trim() || DEFAULT_CONFIG.magpie_url,
-        magpie_token: inlineTokenInput.value.trim(),
-      });
-      await refresh();
+      const token=inlineTokenInput.value.trim();
+      await ctx.settings.update({url:inlineUrlInput.value.trim() || urlDefault,...(token ? {token} : {})});
       inlineCfgForm.classList.add("is-hidden");
     } catch (err) {
-      store.magpie.error = String(err?.message || err);
+      state.error = String(err?.message || err);
       render();
     } finally {
       inlineSaveBtn.disabled = false;
@@ -311,9 +310,7 @@ export function initMagpieView(container, hooks = {}) {
   });
 
   syncInlineInputs();
-  subscribeStore((topic) => {
-    if (topic === "config") syncInlineInputs();
-  });
+  ctx.settings.onChange(syncInlineInputs);
 
   function renderUsageStrip(usage) {
     if (!usage) {
@@ -429,7 +426,7 @@ export function initMagpieView(container, hooks = {}) {
   }
 
   function render() {
-    const { online, error, items, fetchedAtMs, usage } = store.magpie;
+    const { online, error, items, fetchedAtMs, usage } = state;
     const nowMs = Date.now();
     statusBadge.className = `status-badge ${online ? "is-online" : error ? "is-offline" : ""}`;
     statusBadge.innerHTML = `<span class="status-dot"></span>${online ? "在线" : error ? "离线" : "待机"}`;
@@ -463,13 +460,12 @@ export function initMagpieView(container, hooks = {}) {
   }
 
   async function loadHistory() {
+    historyCardEl.classList.remove("is-hidden");
     historyCardEl.style.display = "block";
+    historyCardEl.scrollIntoView({block:"nearest"});
     historyBodyEl.innerHTML = `<div style="color:var(--ink-muted);padding:8px 0;">正在拉取历史记录...</div>`;
     try {
-      const res = await api.getMagpieHistory(
-        store.config.magpie_url,
-        store.config.magpie_token
-      );
+      const res = await ctx.call("history");
       const rows = Array.isArray(res?.rows) ? res.rows : [];
       if (rows.length) {
         historyBodyEl.innerHTML = `
@@ -542,26 +538,31 @@ export function initMagpieView(container, hooks = {}) {
   async function refresh() {
     try {
       const [res, modelsRes] = await Promise.all([
-        api.getMagpieQuotas(store.config.magpie_url, store.config.magpie_token),
-        api.magpieListModels(store.config.magpie_url, store.config.magpie_token).catch(() => null),
+        ctx.call("quotas"),
+        loadModels().catch(() => null),
       ]);
-      store.magpie.online = true;
-      store.magpie.error = "";
-      store.magpie.items = Array.isArray(res?.items) ? res.items : [];
-      store.magpie.lowestRemainingPct =
+      state.online = true;
+      state.error = "";
+      state.items = Array.isArray(res?.items) ? res.items : [];
+      state.lowestRemainingPct =
         res?.lowest_remaining_pct !== undefined ? res.lowest_remaining_pct : null;
-      store.magpie.usage = res?.usage || null;
-      store.magpie.fetchedAtMs = res?.fetched_at_ms || Date.now();
+      state.usage = res?.usage || null;
+      state.fetchedAtMs = res?.fetched_at_ms || Date.now();
       if (Array.isArray(modelsRes) && modelsRes.length) {
-        store.magpie.models = modelsRes;
-        store.magpie.modelsFetchedAtMs = Date.now();
+        state.models = modelsRes;
+        state.modelsFetchedAtMs = Date.now();
       }
     } catch (err) {
-      store.magpie.online = false;
-      store.magpie.error = String(err?.message || err);
+      state.online = false;
+      state.error = String(err?.message || err);
     }
     render();
-    notifyStore("magpie");
+    if (ctx.signal.aborted) return;
+    const pct=state.lowestRemainingPct;
+    ctx.metric("最低额度",state.online ? (pct==null ? "--" : pct.toFixed(0)+"%") : "离线",
+      !state.online || pct==null ? "" : pct<=10 ? "danger" : pct<=25 ? "warn" : "");
+    ctx.status(state.online ? "online" : "offline",state.online ? `${state.items.length} 个账户 · ${state.models.length} 个模型` : state.error);
+    ctx.changed();
   }
 
   viewTabsEl.addEventListener("click", (e) => {
@@ -577,28 +578,24 @@ export function initMagpieView(container, hooks = {}) {
   quotaGridEl.addEventListener("click", (e) => {
     const stageBtn = e.target.closest("[data-open-gcard]");
     if (!stageBtn) return;
-    openGijinkaCardModal({
+    modal?.close();
+    modal=openGijinkaCardModal({
       initialKey: stageBtn.dataset.openGcard,
       groups: currentGroups,
-      usage: store.magpie.usage,
-      onStartChat: hooks.startAgentChat,
+      usage: state.usage,
+      onStartChat: agent=>ctx.workspace.open("newChat",agent),
     });
   });
 
-  setInterval(() => {
-    if (!document.hidden && store.windowVisible && store.activeView === "magpie" && activeMagpieTab === "quotas") {
-      render();
-    }
-  }, 30000);
-
-  refreshBtn.addEventListener("click", refresh);
-  retryBtn.addEventListener("click", refresh);
+  refreshBtn.addEventListener("click",ctx.refresh);
+  retryBtn.addEventListener("click",ctx.refresh);
   historyBtn.addEventListener("click", loadHistory);
   historyCloseBtn.addEventListener("click", () => {
+    historyCardEl.classList.add("is-hidden");
     historyCardEl.style.display = "none";
   });
 
-  api.listen("hub-agy-quota-updated", () => refresh());
+  ctx.onNative("hub-agy-quota-updated",ctx.refresh).catch(e=>ctx.status("error",e.message));
 
   return { refresh };
 }

@@ -2,7 +2,7 @@
 //! instructions. The board, not a private Chief session, is the handoff.
 use super::*;
 use crate::commands::{agents::normalize_agent_key, herdr};
-use crate::models::{HiveRun, HiveStep};
+use crate::models::{HiveRun, HiveStep, HubConfig};
 use futures_util::future::join_all;
 
 #[derive(serde::Deserialize)]
@@ -560,6 +560,7 @@ mod tests {
             AppState {
                 config: RwLock::new(cfg),
                 config_path: Default::default(),
+                plugin_events: Default::default(),
                 window_state_path: Default::default(),
                 http: reqwest::Client::new(),
                 herdr,

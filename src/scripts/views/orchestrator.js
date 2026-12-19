@@ -1,3 +1,7 @@
+import { getService } from "../plugins/services.js";
+const gateway=()=>getService("modelGateway");
+const downloads=()=>getService("downloads");
+const gatewayModels=()=>gateway()?.models || [];
 import { isSendKey } from "../chat-display.js";
 import { swarmCalls, swarmResult } from "./hive.js";
 import { api } from "../api.js";
@@ -54,7 +58,7 @@ const STARTER_PROMPTS = [
     prompt: "帮我拆解一个开发任务：先梳理需求与边界，再把核心逻辑派给 Codex，前端或校验交给 Antigravity，给出分步计划。",
   },
   {
-    title: "下载并归档偏好",
+    title: "下载并归档偏好",service:"downloads",
     prompt: "我想用 aria2 下载指定资源并记录我的保存目录偏好到长期记忆，请先出调度方案让我确认。",
   },
   {
@@ -91,23 +95,15 @@ export function buildLiveContextSnapshot() {
     .filter((s) => s.is_live)
     .map((s) => `${s.agent} (term=${s.id}, status=${s.status}, model=${s.model || "default"})`);
 
-  const activeQuotas = store.magpie.items
-    .filter((q) => q.enabled !== false && !q.error && q.min_remaining_pct != null)
-    .map((q) => `${q.display_name || q.provider}: 最低剩余 ${Number(q.min_remaining_pct).toFixed(0)}%`);
-
-  const aria2Summary = store.aria2.online
-    ? `在线 (下载中 ${store.aria2.stat.num_active}, 等待 ${store.aria2.stat.num_waiting}, 默认目录: ${store.config.aria2_download_dir || "默认"})`
-    : "离线";
-
   return [
     `Herdr: ${store.herdr.online ? "在线" : "离线"}; 活跃终端: ${liveTerms.length ? liveTerms.join("; ") : "暂无(按需自动启动)"}`,
-    `模型额度: ${activeQuotas.length ? activeQuotas.join(" | ") : "暂无数据"}`,
-    `aria2: ${aria2Summary}`,
+    gateway() ? "模型额度: "+gateway().summary() : "模型网关插件未启用",
+    downloads() ? "下载服务: "+downloads().summary() : "下载服务未启用，请勿生成下载计划",
   ].join("\n");
 }
 
-function getMagpieModelOptions() {
-  const raw = Array.isArray(store.magpie.models) ? store.magpie.models : [];
+function getGatewayModelOptions() {
+  const raw = gatewayModels();
   const opts = raw.map((m) => ({
     value: m.id,
     label: m.display_name || m.id,
@@ -127,10 +123,10 @@ function getMagpieModelOptions() {
   return opts;
 }
 
-function getMagpieModelDisplay(modelId) {
+function getGatewayModelDisplay(modelId) {
   const id = String(modelId || "").trim();
   if (!id) return "未选模型";
-  const found = (store.magpie.models || []).find((m) => m.id === id);
+  const found = gatewayModels().find((m) => m.id === id);
   return found?.display_name || id;
 }
 
@@ -155,9 +151,9 @@ function formatReasoningShort(level) {
   return map[k] || String(level || "");
 }
 
-function getMagpieReasoningOptions(modelId) {
+function getGatewayReasoningOptions(modelId) {
   const opts = [{ value: "", label: "默认推理", sub: "跟随模型" }];
-  const found = (store.magpie.models || []).find((m) => m.id === modelId);
+  const found = gatewayModels().find((m) => m.id === modelId);
   const levels =
     Array.isArray(found?.reasoning_levels) && found.reasoning_levels.length
       ? found.reasoning_levels
@@ -170,7 +166,7 @@ function getMagpieReasoningOptions(modelId) {
     opts.push({
       value: val,
       label: formatReasoningLabel(val),
-      sub: found?.reasoning_levels?.length ? "Magpie" : "通用",
+      sub: found?.reasoning_levels?.length ? gateway()?.name || "模型网关" : "通用",
     });
   }
   const cur = String(store.muse.brain_reasoning_effort || "").trim();
@@ -490,7 +486,7 @@ function renderDrawerBodyHtml(tab, uiState) {
                     <button class="btn btn-sm ${s.enabled ? "btn-primary" : ""}" type="button" data-orch-sched-toggle="${escapeHtml(s.id)}" data-on="${
                     s.enabled ? "1" : "0"
                   }">${s.enabled ? "已开启" : "已暂停"}</button>
-                    <button class="btn btn-sm" type="button" data-orch-sched-run="${escapeHtml(s.id)}">立即跑</button>
+                    <button class="btn btn-sm" type="button" data-orch-sched-run="${escapeHtml(s.id)}" ${s.kind==="aria2" && !downloads() ? "disabled" : ""}>${s.kind==="aria2" && !downloads() ? "下载插件已停用" : "立即跑"}</button>
                     <button class="btn btn-sm btn-danger" type="button" data-orch-sched-del="${escapeHtml(s.id)}">删除</button>
                   </div>
                 </div>
@@ -509,14 +505,14 @@ function renderDrawerBodyHtml(tab, uiState) {
 function wireDrawerInteractions(drawerBodyEl, uiState, rerenderDrawer, { openHerdrSession }) {
   const schedKindHost = drawerBodyEl.querySelector("#orch-sched-kind-host");
   if (schedKindHost) {
-    uiState.schedKindValue = uiState.schedKindValue || "agent";
+    uiState.schedKindValue = downloads() && uiState.schedKindValue || "agent";
     mountPopoverSelect(schedKindHost, {
       value: uiState.schedKindValue,
       dropDirection: "down",
       compact: true,
       options: [
         { value: "agent", label: "派给 Agent" },
-        { value: "aria2", label: "aria2 下载" },
+        ...(downloads() ? [{value:"aria2",label:downloads().name+" 下载"}] : []),
       ],
       onChange: (val) => {
         uiState.schedKindValue = val;
@@ -873,9 +869,10 @@ const sharedUiState = {
   dispatchingMsgId: null,
 };
 
-export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, agentDisplayName, openHerdrSession, openAria2, refreshAria2, onStateChange } = {}) {
+export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, agentDisplayName, openHerdrSession, openPlugins, onStateChange } = {}) {
   const chiefName = store.muse.chief_name || "中枢";
   const chiefAvatar = store.muse.chief_avatar || "assets/gijinka/agy.png";
+  const starters=gateway() ? STARTER_PROMPTS.filter(p=>!p.service || getService(p.service)) : [];
   const curBrainModel = store.muse.brain_model || "agy-cli/gemini-4-hydrogen";
 
   if (!store.muse.docs?.docs_dir) {
@@ -897,15 +894,15 @@ export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, age
           <div>
             <div style="display:flex;align-items:center;gap:6px;">
               <strong style="font-size:13.5px;">${escapeHtml(chiefName)}</strong>
-              <span class="tag">${store.muse.thinking ? "规划思考中..." : "总调度就绪"}</span>
+              <span class="tag">${!gateway() ? "模型网关已停用" : store.muse.thinking ? "规划思考中..." : "总调度就绪"}</span>
             </div>
-            <div class="account-note">直连 Magpie 模型池 · 结合 SOUL.md / AGENTS.md / 长期记忆统筹</div>
+            <div class="account-note">${gateway() ? escapeHtml(gateway().name)+" 模型池 · 长期记忆与调度" : "启用模型网关即可对话，记忆和任务仍可查看"}</div>
           </div>
         </div>
         <div class="orch-top-right">
           <div id="chief-brain-picker-host"></div>
-          <div id="chief-reasoning-picker-host" title="中枢推理强度 (Magpie reasoning_effort)"></div>
-          <button class="btn btn-sm" type="button" id="chief-refresh-models" title="刷新 Magpie 模型列表">刷新模型</button>
+          <div id="chief-reasoning-picker-host" title="中枢推理强度"></div>
+          <button class="btn btn-sm" type="button" id="chief-refresh-models" title="刷新网关模型列表">刷新模型</button>
           <button class="btn btn-sm" type="button" id="orch-toggle-drawer">${sharedUiState.drawerCollapsed ? "展开面板" : "收起面板"}</button>
           <button class="btn btn-sm" type="button" id="chief-clear-chat">清空对话</button>
         </div>
@@ -965,7 +962,7 @@ export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, age
       dropDirection: "down",
       compact: true,
       searchable: false,
-      options: getMagpieReasoningOptions(store.muse.brain_model || curBrainModel),
+      options: getGatewayReasoningOptions(store.muse.brain_model || curBrainModel),
       onChange: async (nextEffort) => {
         applyMuseStateSnapshot(await api.museSetBrain(null, nextEffort || ""));
         onStateChange?.();
@@ -979,22 +976,28 @@ export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, age
       dropDirection: "down",
       compact: true,
       searchable: true,
-      options: getMagpieModelOptions(),
+      options: getGatewayModelOptions(),
       onChange: async (nextModel) => {
         applyMuseStateSnapshot(await api.museSetBrain(nextModel));
         onStateChange?.();
       },
     });
   }
-  mountChiefModelPicker();
-  mountChiefReasoningPicker();
+  if (gateway()) {
+    mountChiefModelPicker();
+    mountChiefReasoningPicker();
+  } else {
+    inputEl.disabled=sendBtn.disabled=true;
+    inputEl.placeholder="请先在插件面板启用模型网关";
+    const button=paneEl.querySelector("#chief-refresh-models");
+    button.textContent="管理插件";
+    button.title="启用模型网关";
+  }
 
-  if (!store.magpie.models?.length) {
-    api.magpieListModels(store.config.magpie_url, store.config.magpie_token)
+  if (gateway() && !gatewayModels().length) {
+    gateway().loadModels()
       .then((list) => {
         if (Array.isArray(list) && list.length) {
-          store.magpie.models = list;
-          store.magpie.modelsFetchedAtMs = Date.now();
           if (document.contains(brainHostEl)) {
             const isMenuOpen = Boolean(
               brainHostEl.querySelector(".popover-select-menu:not(.is-hidden)")
@@ -1013,15 +1016,12 @@ export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, age
   }
 
   paneEl.querySelector("#chief-refresh-models").addEventListener("click", async (e) => {
+    if (!gateway()) return openPlugins?.();
     const btn = e.currentTarget;
     btn.disabled = true;
     btn.textContent = "加载中...";
     try {
-      const list = await api.magpieListModels(store.config.magpie_url, store.config.magpie_token);
-      if (Array.isArray(list)) {
-        store.magpie.models = list;
-        store.magpie.modelsFetchedAtMs = Date.now();
-      }
+      await gateway().loadModels();
       mountChiefModelPicker();
       mountChiefReasoningPicker();
     } catch (err) {
@@ -1032,12 +1032,11 @@ export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, age
     }
   });
 
-  const pinnedCnt = store.muse.memories.filter((m) => m.pinned).length;
   ctxStrip.innerHTML = `
     <span class="tag">SOUL / AGENTS 已挂载</span>
     <span class="tag">记忆 ${store.muse.memories.length}</span>
-    <span class="tag">Magpie 模型 ${store.magpie.models?.length || 0}</span>
-    <span class="tag">aria2 ${store.aria2.online ? "在线" : "离线"}</span>
+    ${gateway() ? `<span class="tag">${escapeHtml(gateway().name)} 模型 ${gatewayModels().length}</span>` : ""}
+    ${downloads() ? `<span class="tag">${escapeHtml(downloads().name)} ${downloads().online ? "在线" : "离线"}</span>` : ""}
   `;
 
   function paintDrawerBody() {
@@ -1055,9 +1054,9 @@ export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, age
         <div class="muse-welcome">
           <img class="chief-welcome-avatar" src="${escapeHtml(chiefAvatar)}" alt="" />
           <h2>你好，我是 ${escapeHtml(chiefName)}</h2>
-          <p>直连 Magpie 模型池，结合 <code>SOUL.md</code>、<code>AGENTS.md</code> 与记忆云图统筹对话与调度。</p>
+          <p>${gateway() ? "结合工作区档案与长期记忆统筹对话与调度。" : "启用模型网关插件后即可使用中枢对话。"}</p>
           <div class="muse-starter-grid">
-            ${STARTER_PROMPTS.map(
+            ${starters.map(
               (item, idx) => `
               <button class="muse-starter-card" type="button" data-starter-idx="${idx}">
                 <strong>${escapeHtml(item.title)}</strong>
@@ -1084,7 +1083,7 @@ export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, age
               <div class="muse-bot-head">
                 <span class="muse-bot-badge">
                   <img class="agent-avatar-img" src="${escapeHtml(chiefAvatar)}" alt="" />
-                  <span>${escapeHtml(chiefName)} · ${escapeHtml(getMagpieModelDisplay(store.muse.brain_model || curBrainModel))}</span>
+                  <span>${escapeHtml(chiefName)} · ${escapeHtml(getGatewayModelDisplay(store.muse.brain_model || curBrainModel))}</span>
                   ${store.muse.brain_reasoning_effort ? `<span class="tag">${escapeHtml(formatReasoningShort(store.muse.brain_reasoning_effort))}</span>` : ""}
                 </span>
                 <span class="muse-bot-time">${escapeHtml(formatTime(msg.timestamp_ms))}</span>
@@ -1218,6 +1217,7 @@ export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, age
   paintDrawerBody();
 
   async function askChief(text) {
+    if (!gateway()) return openPlugins?.();
     const clean = String(text || "").trim();
     if (!clean || store.muse.thinking) return;
     store.muse.thinking = true;
@@ -1295,7 +1295,7 @@ export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, age
   feedEl.addEventListener("click", async (e) => {
     const starter = e.target.closest("[data-starter-idx]");
     if (starter) {
-      const item = STARTER_PROMPTS[Number(starter.dataset.starterIdx)];
+      const item = starters[Number(starter.dataset.starterIdx)];
       if (item) askChief(item.prompt);
       return;
     }
@@ -1317,12 +1317,16 @@ export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, age
           payload: pay ? pay.value.trim() : st.payload,
         };
       });
+      if (!downloads() && editedPlan.steps.some(s=>s.enabled && s.kind==="aria2")) {
+        dispatchBtn.textContent="请启用下载插件或取消勾选下载步骤";
+        return;
+      }
       sharedUiState.dispatchingMsgId = msgId;
       paintFeed();
       try {
         const nextState = await api.museDispatchPlan(msgId, editedPlan);
         applyMuseStateSnapshot(nextState);
-        if (editedPlan.steps.some((s) => s.enabled && s.kind === "aria2")) refreshAria2?.();
+        if (editedPlan.steps.some((s) => s.enabled && s.kind === "aria2")) downloads()?.refresh();
       } finally {
         sharedUiState.dispatchingMsgId = null;
         onStateChange?.();
@@ -1341,7 +1345,7 @@ export function renderChiefWorkspace(paneEl, { renderSafeMarkdown, agentSvg, age
       return;
     }
     if (e.target.closest("[data-orch-jump-aria2]")) {
-      openAria2?.();
+      if (downloads()) downloads().open(); else openPlugins?.();
     }
   });
 }
@@ -2100,7 +2104,7 @@ export function renderSwarmWorkspace(
           : null;
         const modelTag =
           m.sender_type === "chief"
-            ? getMagpieModelDisplay(store.muse.brain_model)
+            ? getGatewayModelDisplay(store.muse.brain_model)
             : memberObj?.model || "";
         return `
           <div class="muse-msg-row is-bot">
@@ -2153,17 +2157,32 @@ export function renderSwarmWorkspace(
   paintSwarmFeed();
   paneEl.__orchPaintSwarmFeed = paintSwarmFeed;
 
+  inputEl.addEventListener("input",()=>inputEl.setCustomValidity(""));
   async function postToSwarm(text) {
+    if (sendBtn.disabled) return;
     const clean = String(text || "").trim();
     if (!clean) return;
     if (/^\/swarm(?:\s|$)/i.test(clean)) {
       onSwarm?.(clean.slice(6).trim(), inputEl);
       return;
     }
-    inputEl.value = "";
-    const nextState = await api.swarmPostMessage(roomId, clean, buildLiveContextSnapshot());
-    applyMuseStateSnapshot(nextState);
-    onStateChange?.();
+    if (!gateway() && !clean.includes("@")) {
+      inputEl.setCustomValidity("模型网关已停用。可 @ 群成员或用 /swarm 发起协作。");
+      inputEl.reportValidity();
+      return;
+    }
+    sendBtn.disabled=true;
+    try {
+      const nextState=await api.swarmPostMessage(roomId,clean,buildLiveContextSnapshot());
+      if (inputEl.value.trim()===clean) inputEl.value="";
+      applyMuseStateSnapshot(nextState);
+      onStateChange?.();
+    } catch(e) {
+      inputEl.setCustomValidity(String(e?.message||e));
+      inputEl.reportValidity();
+    } finally {
+      sendBtn.disabled=false;
+    }
   }
 
   paneEl.querySelector(".orch-shell").addEventListener("click", async (e) => {

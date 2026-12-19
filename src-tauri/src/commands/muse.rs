@@ -1,14 +1,14 @@
 pub mod hive;
-use super::aria2::{build_rpc_params, send_jsonrpc};
+use crate::plugins;
 use super::herdr::agent_turn_session_id_for_room;
-use super::magpie::{get_magpie_json, normalize_models_payload};
 use crate::models::{
-    now_ms, AppState, HubConfig, MuseMemory, MuseMessage, MuseMission, MusePlan, MuseSchedule,
+    now_ms, AppState, MuseMemory, MuseMessage, MuseMission, MusePlan, MuseSchedule,
     MuseState, MuseStep, OrchestratorDocs, SwarmMember, SwarmMessage, SwarmRoom,
 };
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use super::write_atomic;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -177,15 +177,6 @@ pub fn persist_muse_state(path: &PathBuf, state: &MuseState) -> Result<(), Strin
         fs::create_dir_all(parent).map_err(|err| format!("创建 Muse 状态目录失败: {err}"))?;
     }
     write_atomic(path, &json).map_err(|err| format!("保存 Muse 状态失败: {err}"))
-}
-
-fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let temp = path.with_extension(format!("{}.{}.tmp", std::process::id(), muse_id()));
-    let written = fs::write(&temp, contents).and_then(|()| fs::rename(&temp, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    written
 }
 
 async fn update_state<T>(
@@ -551,149 +542,14 @@ async fn keyed_lock(
     })
 }
 
-async fn resolve_magpie_model(
-    http: &reqwest::Client,
-    cfg: &HubConfig,
-    preferred: &str,
-) -> Result<String, String> {
-    let trimmed = preferred.trim();
-    if !trimmed.is_empty() {
-        return Ok(trimmed.to_string());
-    }
-    let clean_base = cfg.magpie_url.trim().trim_end_matches('/');
-    if clean_base.is_empty() {
-        return Err("Magpie 服务地址不能为空".to_string());
-    }
-    let url = format!("{clean_base}/v1/models");
-    let token = (!cfg.magpie_token.trim().is_empty()).then_some(cfg.magpie_token.as_str());
-    let payload = get_magpie_json(http, &url, token).await?;
-    normalize_models_payload(&payload)
-        .into_iter()
-        .next()
-        .map(|m| m.id)
-        .ok_or_else(|| "Magpie 暂无可用模型，请先检查 Magpie 供应商连接".to_string())
-}
-
-async fn stream_magpie_chat(
-    http: &reqwest::Client,
-    cfg: &HubConfig,
-    preferred_model: &str,
-    reasoning_effort: Option<&str>,
-    messages: Vec<Value>,
-    timeout_secs: u64,
-    events: Option<PromptEvents>,
-) -> Result<String, String> {
-    let clean_base = cfg.magpie_url.trim().trim_end_matches('/');
-    if clean_base.is_empty() {
-        return Err("Magpie 服务地址不能为空".to_string());
-    }
-    let model = resolve_magpie_model(http, cfg, preferred_model).await?;
-    let url = format!("{clean_base}/v1/chat/completions");
-    let mut payload = serde_json::Map::new();
-    payload.insert("model".to_string(), json!(model));
-    payload.insert("messages".to_string(), json!(messages));
-    payload.insert("stream".to_string(), json!(true));
-    if let Some(effort) = reasoning_effort.map(str::trim).filter(|s| !s.is_empty()) {
-        payload.insert("reasoning_effort".to_string(), json!(effort));
-    }
-    let mut req = http
-        .post(&url)
-        .timeout(Duration::from_secs(timeout_secs))
-        .json(&Value::Object(payload));
-    if !cfg.magpie_token.trim().is_empty() {
-        req = req.bearer_auth(cfg.magpie_token.trim());
-    }
-    let mut resp = req
-        .send()
-        .await
-        .map_err(|err| format!("连接 Magpie 模型接口失败: {err}"))?;
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        let err_msg = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
-            .unwrap_or(body);
-        return Err(format!("Magpie HTTP {status}: {err_msg}"));
-    }
-
-    let mut raw_buf = Vec::<u8>::new();
-    let mut line_buf = String::new();
-    let mut accumulated = String::new();
-
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|err| format!("读取 Magpie 流失败: {err}"))?
-    {
-        raw_buf.extend_from_slice(&chunk);
-        let text = String::from_utf8_lossy(&chunk);
-        line_buf.push_str(&text);
-        while let Some(pos) = line_buf.find('\n') {
-            let line = line_buf[..pos].trim().to_string();
-            line_buf.drain(..=pos);
-            let Some(payload) = line.strip_prefix("data:").map(str::trim) else {
-                continue;
-            };
-            if payload.is_empty() || payload == "[DONE]" {
-                continue;
+impl plugins::DeltaSink for PromptEvents {
+    fn emit<'a>(&'a self, delta: &'a str, accumulated: &'a str) -> futures_util::future::BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if self.is_active().await {
+                self.emit_delta(delta, accumulated).await;
             }
-            if let Ok(parsed) = serde_json::from_str::<Value>(payload) {
-                let delta = parsed["choices"][0]["delta"]["content"]
-                    .as_str()
-                    .or_else(|| parsed["choices"][0]["message"]["content"].as_str())
-                    .unwrap_or("");
-                if !delta.is_empty() {
-                    accumulated.push_str(delta);
-                    if let Some(ev) = &events {
-                        if ev.is_active().await {
-                            ev.emit_delta(delta, &accumulated).await;
-                        }
-                    }
-                }
-            }
-        }
+        })
     }
-
-    if accumulated.trim().is_empty() {
-        if let Ok(parsed) = serde_json::from_slice::<Value>(&raw_buf) {
-            if let Some(txt) = parsed["choices"][0]["message"]["content"].as_str() {
-                accumulated = txt.to_string();
-            }
-        }
-    }
-    Ok(accumulated)
-}
-
-async fn add_download(
-    http: &reqwest::Client,
-    cfg: &HubConfig,
-    url: &str,
-) -> Result<String, String> {
-    let url = url.trim();
-    if url.is_empty() {
-        return Err("下载链接不能为空".to_string());
-    }
-    let mut options = serde_json::Map::new();
-    if !cfg.aria2_download_dir.trim().is_empty() {
-        options.insert("dir".to_string(), json!(cfg.aria2_download_dir.trim()));
-    }
-    if cfg.aria2_split > 0 {
-        let split = cfg.aria2_split.min(64).to_string();
-        options.insert("split".to_string(), json!(split));
-        options.insert("max-connection-per-server".to_string(), json!(split));
-    }
-    let mut args = vec![json!([url])];
-    if !options.is_empty() {
-        args.push(Value::Object(options));
-    }
-    let params = Value::Array(build_rpc_params(&cfg.aria2_secret, args));
-    let result = send_jsonrpc(http, &cfg.aria2_rpc_url, "aria2.addUri", params).await?;
-    result
-        .as_str()
-        .filter(|gid| !gid.is_empty())
-        .map(str::to_string)
-        .ok_or_else(|| "aria2 未返回下载任务 ID".to_string())
 }
 
 #[tauri::command]
@@ -794,6 +650,7 @@ pub async fn muse_ask_brain(
     message: String,
     live_context: Option<String>,
 ) -> Result<Value, String> {
+    plugins::require_gateway(&state).await?;
     let message = message.trim();
     if message.is_empty() {
         return Err("消息不能为空".to_string());
@@ -830,7 +687,6 @@ pub async fn muse_ask_brain(
     .await?;
 
     let docs = read_orchestrator_docs(&state).await?;
-    let cfg = state.config.read().await.clone();
     let live_context = live_context.as_deref().unwrap_or_default();
     let system_prompt = chief_system_prompt(&snapshot, &docs, live_context);
 
@@ -839,14 +695,12 @@ pub async fn muse_ask_brain(
     api_messages.extend(history_msgs);
     api_messages.push(json!({ "role": "user", "content": message }));
 
-    let raw_reply = stream_magpie_chat(
-        &state.http,
-        &cfg,
+    let raw_reply = plugins::chat(
+        &state,
         &snapshot.brain_model,
         snapshot.brain_reasoning_effort.as_deref(),
         api_messages,
-        180,
-        Some(PromptEvents::Brain(app.clone())),
+        &PromptEvents::Brain(app.clone()),
     )
     .await?;
 
@@ -1382,7 +1236,6 @@ impl SwarmChain {
                 (res, used_session)
             } else {
                 let res = async {
-                    let cfg = state.config.read().await.clone();
                     let prompt = swarm_prompt(
                         room,
                         trigger,
@@ -1396,14 +1249,12 @@ impl SwarmChain {
                         agent_type: agent_type.clone(),
                         sender_name: snapshot.chief_name.clone(),
                     };
-                    let reply = stream_magpie_chat(
-                        &state.http,
-                        &cfg,
+                    let reply = plugins::chat(
+                        &state,
                         &snapshot.brain_model,
                         snapshot.brain_reasoning_effort.as_deref(),
                         vec![json!({ "role": "user", "content": prompt })],
-                        180,
-                        Some(events),
+                        &events,
                     )
                     .await?;
                     let content = reply.trim();
@@ -1535,12 +1386,14 @@ pub async fn swarm_post_message(
     if content.is_empty() {
         return Err("消息不能为空".to_string());
     }
+    let gateway = plugins::require_gateway(&state).await;
     let anchor_id = muse_id();
     let (snapshot, targets) = update_state(&state, |muse| {
         let room = swarm_room_mut(muse, &room_id)?;
         hive::require_regular(room)?;
         let mentions = parse_swarm_mentions(content, &room.members);
         let targets = if mentions.is_empty() {
+            gateway?;
             vec![None]
         } else {
             mentions.iter().cloned().map(Some).collect()
@@ -1766,6 +1619,9 @@ pub async fn muse_dispatch_plan(
     message_id: String,
     mut plan: MusePlan,
 ) -> Result<MuseState, String> {
+    if plan.steps.iter().any(|s| s.enabled && s.kind == "aria2") {
+        plugins::require_downloads(&state).await?;
+    }
     plan.status = "dispatched".to_string();
     for step in &mut plan.steps {
         if step.id.is_empty() {
@@ -1793,7 +1649,6 @@ pub async fn muse_dispatch_plan(
         Ok(())
     })
     .await?;
-    let cfg = state.config.read().await.clone();
     for (index, mut step) in plan.steps.into_iter().enumerate().filter(|(_, step)| step.enabled) {
         match step.kind.as_str() {
             "memory" | "schedule" => {
@@ -1825,7 +1680,7 @@ pub async fn muse_dispatch_plan(
                 .await?;
             }
             "aria2" => {
-                let result = add_download(&state.http, &cfg, &step.target).await;
+                let result = plugins::download(&state, &step.target).await;
                 set_step_reference(&mut step, "done", result);
                 edit_state(&state, |muse| store_step(muse, &mission_id, index, step)).await?;
             }
@@ -1911,6 +1766,7 @@ pub async fn muse_upsert_schedule(
     enabled: bool,
 ) -> Result<MuseState, String> {
     let kind = kind.trim().to_ascii_lowercase();
+    if kind == "aria2" { plugins::require_downloads(&state).await?; }
     if !matches!(kind.as_str(), "agent" | "aria2") {
         return Err("定时任务类型必须为 agent 或 aria2".to_string());
     }
@@ -2002,8 +1858,7 @@ async fn execute_schedule(
             .await?;
         }
         "aria2" => {
-            let cfg = state.config.read().await.clone();
-            add_download(&state.http, &cfg, &schedule.target).await?;
+            plugins::download(state, &schedule.target).await?;
         }
         _ => return Err(format!("不支持的定时任务类型: {}", schedule.kind)),
     }
@@ -2016,10 +1871,14 @@ async fn run_schedule(
     id: &str,
     manual: bool,
 ) -> Result<MuseState, String> {
+    let downloads = plugins::require_downloads(state).await;
     let (_, claimed) = update_state(state, |muse| {
         let Some(schedule) = muse.schedules.iter_mut().find(|schedule| schedule.id == id) else {
             return if manual { Err("找不到 Muse 定时任务".to_string()) } else { Ok(None) };
         };
+        if schedule.kind == "aria2" && downloads.is_err() {
+            return if manual { downloads.map(|_| None) } else { Ok(None) };
+        }
         let now = now_ms();
         if schedule.last_status.as_deref() == Some(SCHEDULE_RUNNING)
             || (!manual && (!schedule.enabled || schedule.next_run_ms > now))
@@ -2069,6 +1928,7 @@ pub fn spawn_muse_scheduler_loop(app: AppHandle) {
             tokio::time::sleep(Duration::from_secs(30)).await;
             let state = app.state::<AppState>();
             let now = now_ms();
+            let downloads = plugins::require_downloads(&state).await.is_ok();
             let due: Vec<_> = state
                 .muse_state
                 .read()
@@ -2077,6 +1937,7 @@ pub fn spawn_muse_scheduler_loop(app: AppHandle) {
                 .iter()
                 .filter(|schedule| {
                     schedule.enabled
+                        && (schedule.kind != "aria2" || downloads)
                         && schedule.next_run_ms <= now
                         && schedule.last_status.as_deref() != Some(SCHEDULE_RUNNING)
                 })

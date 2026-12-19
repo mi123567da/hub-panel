@@ -1,14 +1,11 @@
-use crate::models::{
-    now_ms, AppState, MagpieHistoryResponse, MagpieHistoryRow, MagpieModelItem, MagpieQuotaItem,
-    MagpieQuotasResponse, MagpieUsageEntry, MagpieUsageSummary, MagpieWindow,
-};
-use serde_json::Value;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    OnceLock,
-};
+mod models;
+use crate::models::{now_ms, AppState};
+use models::*;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter};
 use tokio::sync::RwLock;
 
 fn clamp_pct(v: f64) -> f64 {
@@ -122,7 +119,14 @@ fn parse_window(fallback_label: &str, v: &Value) -> Option<MagpieWindow> {
 
     let reset_at = pick_str(
         obj,
-        &["resetsAt", "reset_at", "resetAt", "resets_at", "reset_time", "reset"],
+        &[
+            "resetsAt",
+            "reset_at",
+            "resetAt",
+            "resets_at",
+            "reset_time",
+            "reset",
+        ],
     );
     let display = pick_str(obj, &["display"]);
     let aside = pick_bool(obj, &["aside"]);
@@ -188,9 +192,7 @@ fn find_compat_window(windows: &[MagpieWindow], keywords: &[&str]) -> Option<Mag
         .find(|w| {
             let n = w.name.to_lowercase();
             let l = w.label.to_lowercase();
-            keywords
-                .iter()
-                .any(|kw| n.contains(kw) || l.contains(kw))
+            keywords.iter().any(|kw| n.contains(kw) || l.contains(kw))
         })
         .cloned()
 }
@@ -216,8 +218,8 @@ pub fn normalize_quotas_payload(payload: &Value) -> MagpieQuotasResponse {
         };
         let provider = pick_str(obj, &["provider", "vendor", "type", "service"])
             .unwrap_or_else(|| "unknown".to_string());
-        let display_name = pick_str(obj, &["name", "providerName", "title"])
-            .unwrap_or_else(|| provider.clone());
+        let display_name =
+            pick_str(obj, &["name", "providerName", "title"]).unwrap_or_else(|| provider.clone());
         let account = pick_str(obj, &["user", "account", "email", "label", "name", "id"])
             .unwrap_or_else(|| format!("account-{}", idx + 1));
         let plan = pick_str(obj, &["plan", "tier", "subscription"]);
@@ -243,7 +245,9 @@ pub fn normalize_quotas_payload(payload: &Value) -> MagpieQuotasResponse {
         let window_5h = find_compat_window(&windows, &["5 hour", "5h", "five_hour", "fivehour"]);
         let window_weekly = find_compat_window(&windows, &["7 day", "7d", "weekly", "week"]);
 
-        let has_primary = windows.iter().any(|w| !w.aside && w.remaining_pct.is_some());
+        let has_primary = windows
+            .iter()
+            .any(|w| !w.aside && w.remaining_pct.is_some());
         let mut item_min: Option<f64> = None;
         for w in &windows {
             if has_primary && w.aside {
@@ -326,15 +330,14 @@ pub fn merge_accounts_and_quotas(
         };
         let provider = pick_str(obj, &["provider", "vendor", "type", "service"])
             .unwrap_or_else(|| "unknown".to_string());
-        let display_name = pick_str(obj, &["providerName", "name", "title"])
-            .unwrap_or_else(|| provider.clone());
+        let display_name =
+            pick_str(obj, &["providerName", "name", "title"]).unwrap_or_else(|| provider.clone());
         let account = pick_str(obj, &["user", "label", "account", "email", "id"])
             .unwrap_or_else(|| format!("account-{}", idx + 1));
         let kind = pick_str(obj, &["kind"]);
         let plan = pick_str(obj, &["plan", "tier", "subscription"]);
         let enabled = obj.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
-        let id = pick_str(obj, &["id", "pin"])
-            .unwrap_or_else(|| format!("{provider}:{account}"));
+        let id = pick_str(obj, &["id", "pin"]).unwrap_or_else(|| format!("{provider}:{account}"));
 
         let key = match_account_key(&provider, &account);
         if let Some(existing) = res
@@ -408,8 +411,11 @@ fn avg_ttft(obj: &serde_json::Map<String, Value>) -> Option<f64> {
 }
 
 fn map_usage_entry(m: &serde_json::Map<String, Value>) -> MagpieUsageEntry {
-    let id = pick_str(m, &["id", "time", "agent", "model", "provider", "label", "name"])
-        .unwrap_or_else(|| "-".to_string());
+    let id = pick_str(
+        m,
+        &["id", "time", "agent", "model", "provider", "label", "name"],
+    )
+    .unwrap_or_else(|| "-".to_string());
     let name = pick_str(m, &["label", "model", "agent", "name", "provider", "id"])
         .unwrap_or_else(|| id.clone());
     MagpieUsageEntry {
@@ -437,7 +443,7 @@ fn parse_usage_entries(obj: &serde_json::Map<String, Value>, key: &str) -> Vec<M
         .iter()
         .filter_map(|item| item.as_object().map(map_usage_entry))
         .collect();
-    entries.sort_by(|a, b| b.calls.cmp(&a.calls));
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.calls));
     entries.truncate(50);
     entries
 }
@@ -488,10 +494,11 @@ pub fn backfill_history_snapshots(items: &mut [MagpieQuotaItem], history_payload
     };
     let hist_arr = if let Some(arr) = hist_val.as_array() {
         arr
-    } else if let Some(arr) = hist_val
-        .as_object()
-        .and_then(|o| ["data", "history", "items"].iter().find_map(|k| o.get(*k)?.as_array()))
-    {
+    } else if let Some(arr) = hist_val.as_object().and_then(|o| {
+        ["data", "history", "items"]
+            .iter()
+            .find_map(|k| o.get(*k)?.as_array())
+    }) {
         arr
     } else {
         return;
@@ -526,7 +533,8 @@ pub fn backfill_history_snapshots(items: &mut [MagpieQuotaItem], history_payload
             let Some(line_obj) = line.as_object() else {
                 continue;
             };
-            let win_name = pick_str(line_obj, &["name", "window"]).unwrap_or_else(|| "Quota".to_string());
+            let win_name =
+                pick_str(line_obj, &["name", "window"]).unwrap_or_else(|| "Quota".to_string());
             let Some(last_pt) = line_obj
                 .get("points")
                 .and_then(|v| v.as_array())
@@ -588,25 +596,25 @@ pub fn normalize_history_payload(payload: &Value) -> MagpieHistoryResponse {
         let Some(obj) = entry.as_object() else {
             continue;
         };
-        let provider = pick_str(obj, &["provider", "service"])
-            .unwrap_or_else(|| "unknown".to_string());
-        let user = pick_str(obj, &["user", "account", "email"])
-            .unwrap_or_else(|| "-".to_string());
+        let provider =
+            pick_str(obj, &["provider", "service"]).unwrap_or_else(|| "unknown".to_string());
+        let user = pick_str(obj, &["user", "account", "email"]).unwrap_or_else(|| "-".to_string());
 
         if let Some(lines) = obj.get("lines").and_then(|v| v.as_array()) {
             for line in lines {
                 let Some(line_obj) = line.as_object() else {
                     continue;
                 };
-                let window_name = pick_str(line_obj, &["name", "window"])
-                    .unwrap_or_else(|| "-".to_string());
+                let window_name =
+                    pick_str(line_obj, &["name", "window"]).unwrap_or_else(|| "-".to_string());
                 if let Some(points) = line_obj.get("points").and_then(|v| v.as_array()) {
                     if let Some(last_pt) = points.last().and_then(|p| p.as_object()) {
                         rows.push(MagpieHistoryRow {
                             provider: provider.clone(),
                             user: user.clone(),
                             window_name,
-                            left_pct: pick_f64(last_pt, &["left", "remaining", "remaining_pct"]).map(clamp_pct),
+                            left_pct: pick_f64(last_pt, &["left", "remaining", "remaining_pct"])
+                                .map(clamp_pct),
                             at: pick_str(last_pt, &["at", "time", "timestamp"]),
                             resets_at: pick_str(last_pt, &["resetsAt", "reset_at"]),
                         });
@@ -656,10 +664,14 @@ pub(crate) async fn get_magpie_json(
         .await
         .map_err(|e| format!("读取 Magpie 响应失败: {e}"))?;
     if !status.is_success() {
-        return Err(format!("Magpie HTTP {status}: {body}"));
+        let detail = serde_json::from_str::<Value>(&body)
+            .ok()
+            .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
+            .map(|msg| format!(" · {}", super::service_message(&msg, token.unwrap_or(""))))
+            .unwrap_or_default();
+        return Err(format!("Magpie HTTP {status}{detail}"));
     }
-    serde_json::from_str::<Value>(&body)
-        .map_err(|e| format!("Magpie 返回 JSON 解析失败: {e}"))
+    serde_json::from_str::<Value>(&body).map_err(|e| format!("Magpie 返回 JSON 解析失败: {e}"))
 }
 
 pub async fn fetch_lowest_quota_pct(
@@ -670,22 +682,6 @@ pub async fn fetch_lowest_quota_pct(
     let url = format!("{}/v1/magpie/quotas", base_url.trim_end_matches('/'));
     let payload = get_magpie_json(client, &url, token).await?;
     Ok(normalize_quotas_payload(&payload).lowest_remaining_pct)
-}
-
-pub(super) fn resolve_agy_binary() -> std::path::PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-            let candidate = std::path::PathBuf::from(local_app)
-                .join("agy")
-                .join("bin")
-                .join("agy.EXE");
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-    std::path::PathBuf::from("agy")
 }
 
 pub fn parse_agy_usage_json(payload: &Value) -> Option<MagpieQuotaItem> {
@@ -727,9 +723,8 @@ pub fn parse_agy_usage_json(payload: &Value) -> Option<MagpieQuotaItem> {
             };
             let full_name = format!("{group_short} · {win_label}");
 
-            let reset_at = pick_str(b_obj, &["reset_time", "resetTime"]).filter(|ts| {
-                !ts.is_empty() && !ts.starts_with("1970-01-01")
-            });
+            let reset_at = pick_str(b_obj, &["reset_time", "resetTime"])
+                .filter(|ts| !ts.is_empty() && !ts.starts_with("1970-01-01"));
 
             windows.push(MagpieWindow {
                 name: full_name,
@@ -784,17 +779,17 @@ struct AgyCacheState {
 }
 
 static AGY_CACHE: OnceLock<RwLock<AgyCacheState>> = OnceLock::new();
-static AGY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static REFRESH: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 fn agy_cache() -> &'static RwLock<AgyCacheState> {
     AGY_CACHE.get_or_init(|| RwLock::new(AgyCacheState::default()))
 }
 
 async fn fetch_live_agy_quota() -> Result<MagpieQuotaItem, String> {
-    let bin = resolve_agy_binary();
+    let bin = crate::commands::agents::agy::resolve_agy_binary();
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.args(["-p", "/usage", "--output-format", "json"]);
-    cmd.stdin(std::process::Stdio::null());
+    cmd.kill_on_drop(true).stdin(std::process::Stdio::null());
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x0800_0000);
 
@@ -815,21 +810,13 @@ async fn fetch_live_agy_quota() -> Result<MagpieQuotaItem, String> {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let val: Value = serde_json::from_str(stdout.trim())
-        .map_err(|e| format!("解析 agy CLI 输出失败: {e}"))?;
-    parse_agy_usage_json(&val)
-        .ok_or_else(|| "agy CLI 未返回有效额度分组数据".to_string())
+    let val: Value =
+        serde_json::from_str(stdout.trim()).map_err(|e| format!("解析 agy CLI 输出失败: {e}"))?;
+    parse_agy_usage_json(&val).ok_or_else(|| "agy CLI 未返回有效额度分组数据".to_string())
 }
 
-pub fn spawn_agy_quota_refresh(app: Option<AppHandle>) {
-    if AGY_IN_FLIGHT
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return;
-    }
-
-    tauri::async_runtime::spawn(async move {
+async fn refresh_agy(app: &AppHandle) {
+    loop {
         let res = fetch_live_agy_quota().await;
         {
             let mut guard = agy_cache().write().await;
@@ -845,17 +832,13 @@ pub fn spawn_agy_quota_refresh(app: Option<AppHandle>) {
                 }
             }
         }
-        AGY_IN_FLIGHT.store(false, Ordering::SeqCst);
-        if let Some(handle) = app {
-            let _ = handle.emit("hub-agy-quota-updated", true);
-        }
-    });
+        let _ = app.emit("hub-agy-quota-updated", true);
+        REFRESH.notified().await;
+    }
 }
 
-#[tauri::command]
 pub async fn magpie_get_quotas(
-    app: AppHandle,
-    state: State<'_, AppState>,
+    state: &AppState,
     base_url: String,
     token: Option<String>,
 ) -> Result<MagpieQuotasResponse, String> {
@@ -863,13 +846,7 @@ pub async fn magpie_get_quotas(
     if clean_base.is_empty() {
         return Err("Magpie 服务地址不能为空".to_string());
     }
-    let effective_token = match token {
-        Some(t) => Some(t),
-        None => {
-            let cfg = state.config.read().await;
-            Some(cfg.magpie_token.clone())
-        }
-    };
+    let effective_token = token;
     let quotas_url = format!("{clean_base}/v1/magpie/quotas");
     let accounts_url = format!("{clean_base}/v1/magpie/accounts");
     let history_url = format!("{clean_base}/v1/magpie/quotas/history");
@@ -898,7 +875,7 @@ pub async fn magpie_get_quotas(
         .map(|t| t.elapsed() >= Duration::from_secs(45))
         .unwrap_or(true);
     if is_stale {
-        spawn_agy_quota_refresh(Some(app));
+        REFRESH.notify_one();
     }
 
     if let Some(live_agy) = cached.item {
@@ -954,9 +931,8 @@ pub async fn magpie_get_quotas(
     Ok(res)
 }
 
-#[tauri::command]
 pub async fn magpie_get_history(
-    state: State<'_, AppState>,
+    state: &AppState,
     base_url: String,
     token: Option<String>,
 ) -> Result<MagpieHistoryResponse, String> {
@@ -964,13 +940,7 @@ pub async fn magpie_get_history(
     if clean_base.is_empty() {
         return Err("Magpie 服务地址不能为空".to_string());
     }
-    let effective_token = match token {
-        Some(t) => Some(t),
-        None => {
-            let cfg = state.config.read().await;
-            Some(cfg.magpie_token.clone())
-        }
-    };
+    let effective_token = token;
     let url = format!("{clean_base}/v1/magpie/quotas/history");
     let payload = get_magpie_json(&state.http, &url, effective_token.as_deref()).await?;
     Ok(normalize_history_payload(&payload))
@@ -991,10 +961,10 @@ pub fn normalize_models_payload(payload: &Value) -> Vec<MagpieModelItem> {
             if id.is_empty() {
                 return None;
             }
-            let display_name = pick_str(obj, &["display_name", "name"])
-                .unwrap_or_else(|| id.clone());
-            let magpie_label = pick_str(obj, &["magpie_label"])
-                .unwrap_or_else(|| display_name.clone());
+            let display_name =
+                pick_str(obj, &["display_name", "name"]).unwrap_or_else(|| id.clone());
+            let magpie_label =
+                pick_str(obj, &["magpie_label"]).unwrap_or_else(|| display_name.clone());
             let owned_by = pick_str(obj, &["owned_by", "provider"])
                 .unwrap_or_else(|| id.split('/').next().unwrap_or("magpie").to_string());
             let context_length = item
@@ -1007,12 +977,20 @@ pub fn normalize_models_payload(payload: &Value) -> Vec<MagpieModelItem> {
                 .and_then(|v| v.as_array())
                 .map(|arr| {
                     arr.iter()
-                        .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                        .filter_map(|v| {
+                            v.as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
             if reasoning_levels.is_empty() {
-                if let Some(arr) = item.get("supported_reasoning_levels").and_then(|v| v.as_array()) {
+                if let Some(arr) = item
+                    .get("supported_reasoning_levels")
+                    .and_then(|v| v.as_array())
+                {
                     reasoning_levels = arr
                         .iter()
                         .filter_map(|v| {
@@ -1038,32 +1016,145 @@ pub fn normalize_models_payload(payload: &Value) -> Vec<MagpieModelItem> {
         .collect()
 }
 
-#[tauri::command]
 pub async fn magpie_list_models(
-    state: State<'_, AppState>,
-    base_url: Option<String>,
+    state: &AppState,
+    base_url: String,
     token: Option<String>,
 ) -> Result<Vec<MagpieModelItem>, String> {
-    let cfg = state.config.read().await.clone();
-    let clean_base = base_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(cfg.magpie_url.trim())
-        .trim_end_matches('/');
-    if clean_base.is_empty() {
-        return Err("Magpie 服务地址不能为空".to_string());
-    }
-    let effective_token = token
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .or_else(|| {
-            let t = cfg.magpie_token.trim();
-            (!t.is_empty()).then(|| t.to_string())
-        });
+    let clean_base = base_url.trim().trim_end_matches('/');
+    let effective_token = token;
     let url = format!("{clean_base}/v1/models");
     let payload = get_magpie_json(&state.http, &url, effective_token.as_deref()).await?;
     Ok(normalize_models_payload(&payload))
+}
+
+async fn resolve_magpie_model(
+    http: &reqwest::Client,
+    cfg: &Config,
+    preferred: &str,
+) -> Result<String, String> {
+    let trimmed = preferred.trim();
+    if !trimmed.is_empty() {
+        return Ok(trimmed.to_string());
+    }
+    let clean_base = cfg.magpie_url.trim().trim_end_matches('/');
+    if clean_base.is_empty() {
+        return Err("Magpie 服务地址不能为空".to_string());
+    }
+    let url = format!("{clean_base}/v1/models");
+    let token = (!cfg.magpie_token.trim().is_empty()).then_some(cfg.magpie_token.as_str());
+    let payload = get_magpie_json(http, &url, token).await?;
+    normalize_models_payload(&payload)
+        .into_iter()
+        .next()
+        .map(|m| m.id)
+        .ok_or_else(|| "Magpie 暂无可用模型，请先检查 Magpie 供应商连接".to_string())
+}
+
+// HTTP chunks may end inside a UTF-8 code point. Decode complete SSE lines
+// only and flush the last line at EOF, even without a trailing newline.
+fn chat_deltas(pending: &mut Vec<u8>, bytes: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in bytes.split_inclusive(|b| *b == b'\n') {
+        pending.extend_from_slice(part);
+        if !part.ends_with(b"\n") {
+            continue;
+        }
+        if let Some(event) = std::str::from_utf8(pending)
+            .ok()
+            .and_then(|line| line.trim().strip_prefix("data:"))
+            .and_then(|data| serde_json::from_str::<Value>(data).ok())
+        {
+            let choice = &event["choices"][0];
+            if let Some(text) = choice["delta"]["content"]
+                .as_str()
+                .or_else(|| choice["message"]["content"].as_str())
+                .filter(|text| !text.is_empty())
+            {
+                out.push(text.to_string());
+            }
+        }
+        pending.clear();
+    }
+    out
+}
+
+pub(super) async fn stream_chat(
+    http: &reqwest::Client,
+    cfg: &Config,
+    preferred_model: &str,
+    reasoning_effort: Option<&str>,
+    messages: Vec<Value>,
+    timeout_secs: u64,
+    delta_sink: &dyn super::DeltaSink,
+) -> Result<String, String> {
+    let clean_base = cfg.magpie_url.trim().trim_end_matches('/');
+    if clean_base.is_empty() {
+        return Err("Magpie 服务地址不能为空".to_string());
+    }
+    let model = resolve_magpie_model(http, cfg, preferred_model).await?;
+    let url = format!("{clean_base}/v1/chat/completions");
+    let mut payload = serde_json::Map::new();
+    payload.insert("model".to_string(), json!(model));
+    payload.insert("messages".to_string(), json!(messages));
+    payload.insert("stream".to_string(), json!(true));
+    if let Some(effort) = reasoning_effort.map(str::trim).filter(|s| !s.is_empty()) {
+        payload.insert("reasoning_effort".to_string(), json!(effort));
+    }
+    let mut req = http
+        .post(&url)
+        .timeout(Duration::from_secs(timeout_secs))
+        .json(&Value::Object(payload));
+    if !cfg.magpie_token.trim().is_empty() {
+        req = req.bearer_auth(cfg.magpie_token.trim());
+    }
+    let mut resp = req
+        .send()
+        .await
+        .map_err(|err| format!("连接 Magpie 模型接口失败: {err}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        let err_msg = serde_json::from_str::<Value>(&body)
+            .ok()
+            .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
+            .unwrap_or(body);
+        return Err(format!(
+            "Magpie HTTP {status} · {}",
+            super::service_message(&err_msg, &cfg.magpie_token)
+        ));
+    }
+
+    let mut raw_buf = Vec::new();
+    let mut pending = Vec::new();
+    let mut accumulated = String::new();
+    loop {
+        let chunk = resp
+            .chunk()
+            .await
+            .map_err(|err| format!("读取 Magpie 流失败: {err}"))?;
+        let bytes = chunk.as_deref().unwrap_or(b"\n");
+        // Some gateways return a single JSON message despite stream=true.
+        if accumulated.is_empty() {
+            raw_buf.extend_from_slice(bytes);
+        }
+        for delta in chat_deltas(&mut pending, bytes) {
+            accumulated.push_str(&delta);
+            delta_sink.emit(&delta, &accumulated).await;
+        }
+        if chunk.is_none() {
+            break;
+        }
+    }
+
+    if accumulated.trim().is_empty() {
+        if let Ok(parsed) = serde_json::from_slice::<Value>(&raw_buf) {
+            if let Some(txt) = parsed["choices"][0]["message"]["content"].as_str() {
+                accumulated = txt.to_string();
+            }
+        }
+    }
+    Ok(accumulated)
 }
 
 #[cfg(test)]
@@ -1074,6 +1165,25 @@ mod tests {
         parse_usage_summary,
     };
     use serde_json::json;
+
+    #[test]
+    fn handles_split_utf8_and_unterminated_gateway_events() {
+        let input = concat!(
+            "event: message\r\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\r\n\r\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"，继续👋\"}}]}",
+        );
+        for size in 1..=input.len() {
+            let mut pending = Vec::new();
+            let mut parts = Vec::new();
+            for chunk in input.as_bytes().chunks(size) {
+                parts.extend(super::chat_deltas(&mut pending, chunk));
+            }
+            parts.extend(super::chat_deltas(&mut pending, b"\n"));
+            assert_eq!(parts, ["你好", "，继续👋"]);
+            assert!(super::chat_deltas(&mut pending, b"data: [DONE]\n\n").is_empty());
+        }
+    }
 
     #[test]
     fn normalizes_live_magpie_data_shape() {
@@ -1114,8 +1224,14 @@ mod tests {
         assert_eq!(res.items[0].display_name, "ChatGPT");
         assert_eq!(res.items[0].account, "sample1@example.com");
         assert_eq!(res.items[0].windows.len(), 2);
-        assert_eq!(res.items[0].window_5h.as_ref().unwrap().remaining_pct, Some(100.0));
-        assert_eq!(res.items[0].window_weekly.as_ref().unwrap().remaining_pct, Some(7.0));
+        assert_eq!(
+            res.items[0].window_5h.as_ref().unwrap().remaining_pct,
+            Some(100.0)
+        );
+        assert_eq!(
+            res.items[0].window_weekly.as_ref().unwrap().remaining_pct,
+            Some(7.0)
+        );
         assert_eq!(res.items[1].status, "error");
         assert!(res.items[1].error.is_some());
         // WorkBuddy primary window min should ignore aside=true (0%), so min is 10.22
@@ -1176,10 +1292,18 @@ mod tests {
         });
         let merged = merge_accounts_and_quotas(Some(&accounts), &quotas);
         assert_eq!(merged.items.len(), 3);
-        let backup = merged.items.iter().find(|i| i.account == "backup@example.com").unwrap();
+        let backup = merged
+            .items
+            .iter()
+            .find(|i| i.account == "backup@example.com")
+            .unwrap();
         assert!(!backup.enabled);
         assert_eq!(backup.status, "disabled");
-        let qwen = merged.items.iter().find(|i| i.provider == "qwen-cn").unwrap();
+        let qwen = merged
+            .items
+            .iter()
+            .find(|i| i.provider == "qwen-cn")
+            .unwrap();
         assert_eq!(qwen.kind.as_deref(), Some("key"));
         assert_eq!(qwen.display_name, "Qwen (China)");
         // Disabled account's 5% should not pull down lowest_remaining_pct
@@ -1316,9 +1440,96 @@ mod tests {
         assert_eq!(models[0].display_name, "Gemini 4 Hydrogen");
         assert_eq!(models[0].context_length, Some(1048576));
         assert!(models[0].reasoning);
-        assert_eq!(models[0].reasoning_levels, vec!["low", "medium", "high", "xhigh"]);
+        assert_eq!(
+            models[0].reasoning_levels,
+            vec!["low", "medium", "high", "xhigh"]
+        );
         assert_eq!(models[1].display_name, "local/qwen4-35b-a3b-apex-i-compact");
         assert!(!models[1].reasoning);
         assert!(models[1].reasoning_levels.is_empty());
     }
 }
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Config {
+    pub magpie_url: String,
+    pub magpie_token: String,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            magpie_url: "http://127.0.0.1:3425".into(),
+            magpie_token: "magpie".into(),
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Patch {
+    url: Option<String>,
+    token: Option<String>,
+}
+fn apply(cfg: &mut Config, patch: Patch) -> Result<(), String> {
+    if let Some(url) = patch.url {
+        let url = url.trim().trim_end_matches('/');
+        super::validate_endpoint(url)?;
+        if url != cfg.magpie_url.trim_end_matches('/') {
+            cfg.magpie_token.clear();
+        }
+        cfg.magpie_url = url.to_owned();
+    }
+    if let Some(token) = patch.token {
+        cfg.magpie_token = token;
+    }
+    Ok(())
+}
+
+pub(super) const PLUGIN: super::Plugin = super::Plugin {
+    id: "magpie",
+    commands: &["quotas", "models", "history", "test"],
+    menu: &[],
+    settings: |all| json!({"url":all.magpie.magpie_url,"hasToken":!all.magpie.magpie_token.is_empty()}),
+    configure: |all, patch| apply(&mut all.magpie, super::decode(patch)?),
+    invoke: |state, all, command, input| {
+        Box::pin(async move {
+            let mut cfg = all.magpie.clone();
+            if command == "test" {
+                apply(&mut cfg, super::decode(input)?)?;
+            }
+            let url = cfg.magpie_url;
+            let token = (!cfg.magpie_token.is_empty()).then_some(cfg.magpie_token);
+            Ok(match command {
+                "quotas" => json!(magpie_get_quotas(state, url, token).await?),
+                "models" | "test" => json!(magpie_list_models(state, url, token).await?),
+                "history" => json!(magpie_get_history(state, url, token).await?),
+                _ => return Err("无效的模型网关命令".into()),
+            })
+        })
+    },
+    background: |app, all| {
+        Box::pin(async move {
+            use tauri::Manager;
+            let cfg = all.magpie;
+            let status = async {
+                let state = app.state::<AppState>();
+                loop {
+                    let tip = match fetch_lowest_quota_pct(
+                        &state.http,
+                        &cfg.magpie_url,
+                        Some(&cfg.magpie_token),
+                    )
+                    .await
+                    {
+                        Ok(Some(pct)) => format!("Magpie 最低额度: {pct:.0}%"),
+                        Ok(None) => "Magpie: 无数据".to_string(),
+                        Err(_) => "Magpie: 离线".to_string(),
+                    };
+                    super::tooltip(&app, "magpie", Some(tip));
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+            };
+            tokio::join!(status, refresh_agy(&app));
+        })
+    },
+};

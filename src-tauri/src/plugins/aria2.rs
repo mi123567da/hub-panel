@@ -1,8 +1,11 @@
-use crate::models::{AppState, Aria2GlobalStat, Aria2Overview, Aria2Task};
+mod models;
+use crate::models::AppState;
 use futures_util::StreamExt;
+use models::*;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 pub fn build_rpc_params(secret: &str, params: Vec<Value>) -> Vec<Value> {
@@ -182,11 +185,17 @@ pub fn parse_overview_multicall(result: &Value) -> Result<Aria2Overview, String>
     })
 }
 
-pub(crate) async fn send_jsonrpc(
+fn rpc_error(msg: &str, secret: &str) -> String {
+    let trimmed = secret.trim();
+    super::service_message(msg, trimmed.strip_prefix("token:").unwrap_or(trimmed))
+}
+
+async fn send_jsonrpc(
     client: &reqwest::Client,
     rpc_url: &str,
     method: &str,
     params: Value,
+    secret: &str,
 ) -> Result<Value, String> {
     let clean_url = rpc_url.trim();
     if clean_url.is_empty() {
@@ -205,13 +214,13 @@ pub(crate) async fn send_jsonrpc(
         .await
         .map_err(|e| format!("aria2 连接失败: {e}"))?;
     let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("aria2 HTTP {status}"));
+    }
     let payload: Value = resp
         .json()
         .await
         .map_err(|e| format!("aria2 响应解析失败: {e}"))?;
-    if !status.is_success() {
-        return Err(format!("aria2 HTTP {status}: {payload}"));
-    }
     if let Some(err) = payload.get("error") {
         let msg = err
             .get("message")
@@ -220,7 +229,7 @@ pub(crate) async fn send_jsonrpc(
         if msg.eq_ignore_ascii_case("Unauthorized") {
             return Err("aria2 认证失败 (Unauthorized)：请点击「配置 Key / 地址」核对 rpc-secret，若本机 aria2 未设密码请留空".to_string());
         }
-        return Err(format!("aria2 错误: {msg}"));
+        return Err(format!("aria2 错误: {}", rpc_error(msg, secret)));
     }
     Ok(payload.get("result").cloned().unwrap_or(Value::Null))
 }
@@ -231,7 +240,7 @@ pub async fn fetch_global_stat(
     secret: &str,
 ) -> Result<Aria2GlobalStat, String> {
     let params = Value::Array(build_rpc_params(secret, vec![]));
-    let res = send_jsonrpc(client, rpc_url, "aria2.getGlobalStat", params).await?;
+    let res = send_jsonrpc(client, rpc_url, "aria2.getGlobalStat", params, secret).await?;
     Ok(parse_global_stat(&res))
 }
 
@@ -241,13 +250,12 @@ pub async fn pause_all_aria2(
     secret: &str,
 ) -> Result<String, String> {
     let params = Value::Array(build_rpc_params(secret, vec![]));
-    let res = send_jsonrpc(client, rpc_url, "aria2.pauseAll", params).await?;
+    let res = send_jsonrpc(client, rpc_url, "aria2.pauseAll", params, secret).await?;
     Ok(res.as_str().unwrap_or("OK").to_string())
 }
 
-#[tauri::command]
 pub async fn aria2_get_overview(
-    state: State<'_, AppState>,
+    state: &AppState,
     rpc_url: String,
     secret: String,
 ) -> Result<Aria2Overview, String> {
@@ -271,13 +279,12 @@ pub async fn aria2_get_overview(
             }
         ]
     ]);
-    let result = send_jsonrpc(&state.http, &rpc_url, "system.multicall", calls).await?;
-    parse_overview_multicall(&result)
+    let result = send_jsonrpc(&state.http, &rpc_url, "system.multicall", calls, &secret).await?;
+    parse_overview_multicall(&result).map_err(|message| rpc_error(&message, &secret))
 }
 
-#[tauri::command]
 pub async fn aria2_add_uri(
-    state: State<'_, AppState>,
+    state: &AppState,
     rpc_url: String,
     secret: String,
     uri: String,
@@ -295,20 +302,26 @@ pub async fn aria2_add_uri(
     if let Some(sp) = split.filter(|&n| n > 0) {
         let clamped = sp.min(64).to_string();
         opts.insert("split".to_string(), Value::String(clamped.clone()));
-        opts.insert("max-connection-per-server".to_string(), Value::String(clamped));
+        opts.insert(
+            "max-connection-per-server".to_string(),
+            Value::String(clamped),
+        );
     }
     let mut args = vec![json!([trimmed])];
     if !opts.is_empty() {
         args.push(Value::Object(opts));
     }
     let params = Value::Array(build_rpc_params(&secret, args));
-    let result = send_jsonrpc(&state.http, &rpc_url, "aria2.addUri", params).await?;
-    Ok(result.as_str().unwrap_or_default().to_string())
+    let result = send_jsonrpc(&state.http, &rpc_url, "aria2.addUri", params, &secret).await?;
+    result
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "aria2 未返回下载任务 ID".to_string())
 }
 
-#[tauri::command]
 pub async fn aria2_set_global_options(
-    state: State<'_, AppState>,
+    state: &AppState,
     rpc_url: String,
     secret: String,
     dir: Option<String>,
@@ -321,17 +334,26 @@ pub async fn aria2_set_global_options(
     if let Some(sp) = split.filter(|&n| n > 0) {
         let clamped = sp.min(64).to_string();
         opts.insert("split".to_string(), Value::String(clamped.clone()));
-        opts.insert("max-connection-per-server".to_string(), Value::String(clamped));
+        opts.insert(
+            "max-connection-per-server".to_string(),
+            Value::String(clamped),
+        );
     }
     if opts.is_empty() {
         return Ok("OK".to_string());
     }
     let params = Value::Array(build_rpc_params(&secret, vec![Value::Object(opts)]));
-    let result = send_jsonrpc(&state.http, &rpc_url, "aria2.changeGlobalOption", params).await?;
+    let result = send_jsonrpc(
+        &state.http,
+        &rpc_url,
+        "aria2.changeGlobalOption",
+        params,
+        &secret,
+    )
+    .await?;
     Ok(result.as_str().unwrap_or("OK").to_string())
 }
 
-#[tauri::command]
 pub fn aria2_open_file(path: String) -> Result<(), String> {
     let clean = path.trim();
     if clean.is_empty() {
@@ -355,7 +377,6 @@ pub fn aria2_open_file(path: String) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
 pub fn aria2_reveal_in_folder(path: String) -> Result<(), String> {
     let clean = path.trim();
     if clean.is_empty() {
@@ -392,9 +413,8 @@ pub fn aria2_reveal_in_folder(path: String) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
 pub async fn aria2_control(
-    state: State<'_, AppState>,
+    state: &AppState,
     rpc_url: String,
     secret: String,
     action: String,
@@ -414,7 +434,7 @@ pub async fn aria2_control(
         return Err("任务 GID 不能为空".to_string());
     }
     let params = Value::Array(build_rpc_params(&secret, vec![Value::String(gid)]));
-    let result = send_jsonrpc(&state.http, &rpc_url, method, params).await?;
+    let result = send_jsonrpc(&state.http, &rpc_url, method, params, &secret).await?;
     Ok(result.as_str().unwrap_or("OK").to_string())
 }
 
@@ -435,84 +455,44 @@ pub fn build_aria2_ws_url(rpc_url: &str) -> Result<String, String> {
     Ok(parsed.to_string())
 }
 
-pub fn spawn_aria2_ws_loop(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let rpc_url = {
-                let state = app.state::<AppState>();
-                let cfg = state.config.read().await;
-                cfg.aria2_rpc_url.clone()
-            };
-            let Ok(ws_url) = build_aria2_ws_url(&rpc_url) else {
-                tokio::time::sleep(Duration::from_secs(4)).await;
-                continue;
-            };
+fn format_speed(bytes_per_sec: u64) -> String {
+    if bytes_per_sec >= 1024 * 1024 {
+        format!("{:.1} MB/s", bytes_per_sec as f64 / (1024.0 * 1024.0))
+    } else if bytes_per_sec >= 1024 {
+        format!("{:.1} KB/s", bytes_per_sec as f64 / 1024.0)
+    } else {
+        format!("{bytes_per_sec} B/s")
+    }
+}
 
-            if let Ok(Ok((ws_stream, _))) =
-                tokio::time::timeout(Duration::from_secs(3), connect_async(&ws_url)).await
-            {
-                let (_, mut read) = ws_stream.split();
-                loop {
-                    tokio::select! {
-                        msg_opt = read.next() => {
-                            match msg_opt {
-                                Some(Ok(Message::Text(txt))) => {
-                                    if let Ok(val) = serde_json::from_str::<Value>(&txt) {
-                                        if let Some(method) = val.get("method").and_then(|m| m.as_str()) {
-                                            if method.starts_with("aria2.on") {
-                                                let gid = val.get("params")
-                                                    .and_then(|p| p.as_array())
-                                                    .and_then(|a| a.first())
-                                                    .and_then(|o| o.get("gid"))
-                                                    .and_then(|g| g.as_str())
-                                                    .unwrap_or("");
-                                                let _ = app.emit("aria2-event", json!({
-                                                    "method": method,
-                                                    "gid": gid,
-                                                }));
-                                            }
-                                        }
-                                    }
-                                }
-                                Some(Ok(Message::Binary(bin))) => {
-                                    if let Ok(val) = serde_json::from_slice::<Value>(&bin) {
-                                        if let Some(method) = val.get("method").and_then(|m| m.as_str()) {
-                                            if method.starts_with("aria2.on") {
-                                                let gid = val.get("params")
-                                                    .and_then(|p| p.as_array())
-                                                    .and_then(|a| a.first())
-                                                    .and_then(|o| o.get("gid"))
-                                                    .and_then(|g| g.as_str())
-                                                    .unwrap_or("");
-                                                let _ = app.emit("aria2-event", json!({
-                                                    "method": method,
-                                                    "gid": gid,
-                                                }));
-                                            }
-                                        }
-                                    }
-                                }
-                                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
-                                Some(Ok(_)) => {}
-                            }
-                        }
-                        _ = tokio::time::sleep(Duration::from_secs(4)) => {
-                            let latest = {
-                                let state = app.state::<AppState>();
-                                let cfg = state.config.read().await;
-                                cfg.aria2_rpc_url.clone()
-                            };
-                            if latest != rpc_url {
-                                break;
-                            }
-                        }
+async fn watch(app: &AppHandle, rpc_url: &str) {
+    let Ok(ws_url) = build_aria2_ws_url(rpc_url) else {
+        return;
+    };
+    loop {
+        if let Ok(Ok((mut stream, _))) =
+            tokio::time::timeout(Duration::from_secs(3), connect_async(&ws_url)).await
+        {
+            while let Some(Ok(msg)) = stream.next().await {
+                if matches!(msg, Message::Close(_)) {
+                    break;
+                }
+                if !msg.is_text() && !msg.is_binary() {
+                    continue;
+                }
+                if let Ok(event) = serde_json::from_slice::<Value>(&msg.into_data()) {
+                    if let Some(method) = event["method"]
+                        .as_str()
+                        .filter(|m| m.starts_with("aria2.on"))
+                    {
+                        let gid = event["params"][0]["gid"].as_str().unwrap_or("");
+                        let _ = app.emit("aria2-event", json!({"method":method,"gid":gid}));
                     }
                 }
             }
-
-            tokio::time::sleep(Duration::from_secs(3)).await;
         }
-    });
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
 }
 
 #[cfg(test)]
@@ -534,7 +514,10 @@ mod tests {
 
     #[test]
     fn injects_token_only_when_secret_present() {
-        assert_eq!(build_rpc_params("", vec![json!("gid1")]), vec![json!("gid1")]);
+        assert_eq!(
+            build_rpc_params("", vec![json!("gid1")]),
+            vec![json!("gid1")]
+        );
         assert_eq!(
             build_rpc_params("my-secret", vec![json!("gid1")]),
             vec![json!("token:my-secret"), json!("gid1")]
@@ -580,3 +563,164 @@ mod tests {
         assert_eq!(overview.stopped[0].name, "archive.tar.gz");
     }
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub aria2_rpc_url: String,
+    pub aria2_secret: String,
+    pub aria2_download_dir: String,
+    pub aria2_split: u32,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            aria2_rpc_url: "http://127.0.0.1:6800/jsonrpc".into(),
+            aria2_secret: String::new(),
+            aria2_download_dir: String::new(),
+            aria2_split: 16,
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Patch {
+    url: Option<String>,
+    secret: Option<String>,
+    dir: Option<String>,
+    split: Option<u32>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Download {
+    uri: String,
+    dir: Option<String>,
+    split: Option<u32>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Control {
+    action: String,
+    #[serde(default)]
+    gid: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    path: String,
+}
+
+fn apply(cfg: &mut Config, patch: Patch) -> Result<(), String> {
+    if let Some(url) = patch.url {
+        let url = url.trim();
+        super::validate_endpoint(url)?;
+        if url != cfg.aria2_rpc_url {
+            cfg.aria2_secret.clear();
+        }
+        cfg.aria2_rpc_url = url.to_owned();
+    }
+    if let Some(secret) = patch.secret {
+        cfg.aria2_secret = secret;
+    }
+    if let Some(dir) = patch.dir {
+        cfg.aria2_download_dir = dir.trim().to_string();
+    }
+    if let Some(split) = patch.split {
+        if !(1..=64).contains(&split) {
+            return Err("下载分片数应在 1 到 64 之间".into());
+        }
+        cfg.aria2_split = split;
+    }
+    Ok(())
+}
+
+pub(super) const PLUGIN: super::Plugin = super::Plugin {
+    id: "aria2",
+    commands: &[
+        "overview", "test", "addUri", "options", "control", "pauseAll", "open", "reveal",
+    ],
+    menu: &[("pauseAll", "暂停全部 aria2 任务")],
+    settings: |all| {
+        let cfg = &all.aria2;
+        json!({"url":cfg.aria2_rpc_url,"hasSecret":!cfg.aria2_secret.is_empty(),"dir":cfg.aria2_download_dir,"split":cfg.aria2_split})
+    },
+    configure: |all, patch| apply(&mut all.aria2, super::decode(patch)?),
+    invoke: |state, all, command, input| {
+        Box::pin(async move {
+            let mut cfg = all.aria2.clone();
+            if command == "test" {
+                apply(&mut cfg, super::decode(input.clone())?)?;
+            }
+            let url = cfg.aria2_rpc_url;
+            let secret = cfg.aria2_secret;
+            Ok(match command {
+                "test" | "overview" => json!(aria2_get_overview(state, url, secret).await?),
+                "addUri" => {
+                    let req: Download = super::decode(input)?;
+                    json!(
+                        aria2_add_uri(
+                            state,
+                            url,
+                            secret,
+                            req.uri,
+                            req.dir.or(Some(cfg.aria2_download_dir)),
+                            req.split.or(Some(cfg.aria2_split))
+                        )
+                        .await?
+                    )
+                }
+                "options" => json!(
+                    aria2_set_global_options(
+                        state,
+                        url,
+                        secret,
+                        Some(cfg.aria2_download_dir),
+                        Some(cfg.aria2_split)
+                    )
+                    .await?
+                ),
+                "pauseAll" => json!(pause_all_aria2(&state.http, &url, &secret).await?),
+                "control" => {
+                    let req: Control = super::decode(input)?;
+                    json!(aria2_control(state, url, secret, req.action, req.gid).await?)
+                }
+                "open" | "reveal" => {
+                    let req: File = super::decode(input)?;
+                    if command == "open" {
+                        aria2_open_file(req.path)?;
+                    } else {
+                        aria2_reveal_in_folder(req.path)?;
+                    }
+                    Value::Null
+                }
+                _ => return Err("无效的下载命令".into()),
+            })
+        })
+    },
+    background: |app, all| {
+        Box::pin(async move {
+            use tauri::Manager;
+            let cfg = all.aria2;
+            let status = async {
+                let state = app.state::<AppState>();
+                loop {
+                    let tip =
+                        match fetch_global_stat(&state.http, &cfg.aria2_rpc_url, &cfg.aria2_secret)
+                            .await
+                        {
+                            Ok(stat) => format!(
+                                "aria2: ↓{} | 活跃 {}",
+                                format_speed(stat.download_speed),
+                                stat.num_active
+                            ),
+                            Err(_) => "aria2: 离线".to_string(),
+                        };
+                    super::tooltip(&app, "aria2", Some(tip));
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            };
+            tokio::join!(status, watch(&app, &cfg.aria2_rpc_url));
+        })
+    },
+};

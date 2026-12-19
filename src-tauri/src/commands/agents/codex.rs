@@ -2,8 +2,6 @@
 //! `-c model_reasoning_effort`.
 
 use super::{CatalogModel, CatalogResult, TurnSpec};
-#[cfg(test)]
-use super::adapter_for;
 use crate::commands::herdr::AgentTurnResult;
 use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
@@ -157,7 +155,7 @@ impl super::AgentAdapter for Codex {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{adapter_for, test_support::spec, AgentAdapter};
+    use super::super::{adapter_for, test_support::spec};
     use super::*;
 
     #[test]

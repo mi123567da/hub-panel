@@ -8,12 +8,8 @@ use tokio::sync::RwLock;
 #[serde(default)]
 pub struct HubConfig {
     pub herdr_hc_path: String,
-    pub magpie_url: String,
-    pub magpie_token: String,
-    pub aria2_rpc_url: String,
-    pub aria2_secret: String,
-    pub aria2_download_dir: String,
-    pub aria2_split: u32,
+    #[serde(flatten)]
+    pub plugins: crate::plugins::PluginConfig,
     pub theme: String,
     pub agent_disabled: Vec<String>,
     pub custom_agents: Vec<CustomAgent>,
@@ -31,12 +27,7 @@ impl Default for HubConfig {
     fn default() -> Self {
         Self {
             herdr_hc_path: String::new(),
-            magpie_url: "http://127.0.0.1:3425".to_string(),
-            magpie_token: "magpie".to_string(),
-            aria2_rpc_url: "http://127.0.0.1:6800/jsonrpc".to_string(),
-            aria2_secret: String::new(),
-            aria2_download_dir: String::new(),
-            aria2_split: 16,
+            plugins: Default::default(),
             theme: "auto".to_string(),
             agent_disabled: Vec::new(),
             custom_agents: Vec::new(),
@@ -48,6 +39,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub config: RwLock<HubConfig>,
     pub config_path: PathBuf,
+    pub plugin_events: crate::plugins::PluginEvents,
     pub window_state_path: PathBuf,
     pub last_maximized: AtomicBool,
     pub herdr: crate::commands::herdr::HerdClient,
@@ -355,143 +347,6 @@ pub struct WindowStatePayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MagpieWindow {
-    pub name: String,
-    pub label: String,
-    pub remaining_pct: Option<f64>,
-    pub used_pct: Option<f64>,
-    pub reset_at: Option<String>,
-    pub display: Option<String>,
-    pub aside: bool,
-    pub runs_out_at: Option<String>,
-    pub raw: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MagpieQuotaItem {
-    pub id: String,
-    pub provider: String,
-    pub display_name: String,
-    pub account: String,
-    pub kind: Option<String>,
-    pub enabled: bool,
-    pub is_snapshot: bool,
-    pub plan: Option<String>,
-    pub status: String,
-    pub error: Option<String>,
-    pub read_at: Option<String>,
-    pub windows: Vec<MagpieWindow>,
-    pub window_5h: Option<MagpieWindow>,
-    pub window_weekly: Option<MagpieWindow>,
-    pub min_remaining_pct: Option<f64>,
-    pub raw: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MagpieUsageEntry {
-    pub id: String,
-    pub name: String,
-    pub provider: Option<String>,
-    pub host: Option<String>,
-    pub calls: u64,
-    pub errors: u64,
-    pub retried: u64,
-    pub canceled: u64,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cache_read_tokens: u64,
-    pub cost: f64,
-    pub ttft_ms: Option<f64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MagpieUsageSummary {
-    pub period: String,
-    pub calls: u64,
-    pub errors: u64,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cache_read_tokens: u64,
-    pub cost: f64,
-    pub ttft_ms: Option<f64>,
-    pub models: Vec<MagpieUsageEntry>,
-    pub sessions: Vec<MagpieUsageEntry>,
-    pub agents: Vec<MagpieUsageEntry>,
-    pub providers: Vec<MagpieUsageEntry>,
-    pub series: Vec<MagpieUsageEntry>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MagpieQuotasResponse {
-    pub items: Vec<MagpieQuotaItem>,
-    pub lowest_remaining_pct: Option<f64>,
-    pub usage: Option<MagpieUsageSummary>,
-    pub fetched_at_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MagpieHistoryRow {
-    pub provider: String,
-    pub user: String,
-    pub window_name: String,
-    pub left_pct: Option<f64>,
-    pub at: Option<String>,
-    pub resets_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MagpieModelItem {
-    pub id: String,
-    pub display_name: String,
-    pub magpie_label: String,
-    pub owned_by: String,
-    pub context_length: Option<u64>,
-    pub reasoning: bool,
-    pub reasoning_levels: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MagpieHistoryResponse {
-    pub items: Vec<Value>,
-    pub rows: Vec<MagpieHistoryRow>,
-    pub raw: Value,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Aria2GlobalStat {
-    pub download_speed: u64,
-    pub upload_speed: u64,
-    pub num_active: u64,
-    pub num_waiting: u64,
-    pub num_stopped: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Aria2Task {
-    pub gid: String,
-    pub status: String,
-    pub name: String,
-    pub file_path: Option<String>,
-    pub dir: Option<String>,
-    pub total_length: u64,
-    pub completed_length: u64,
-    pub download_speed: u64,
-    pub upload_speed: u64,
-    pub connections: u64,
-    pub progress_pct: f64,
-    pub error_message: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Aria2Overview {
-    pub stat: Aria2GlobalStat,
-    pub active: Vec<Aria2Task>,
-    pub waiting: Vec<Aria2Task>,
-    pub stopped: Vec<Aria2Task>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HerdrSession {
     pub id: String,
     pub title: String,
@@ -556,11 +411,11 @@ mod tests {
     use super::HubConfig;
 
     #[test]
-    fn default_config_matches_spec_ports() {
+    fn shell_defaults_leave_agent_configuration_untouched() {
         let cfg = HubConfig::default();
         assert_eq!(cfg.herdr_hc_path, "");
-        assert_eq!(cfg.magpie_url, "http://127.0.0.1:3425");
-        assert_eq!(cfg.magpie_token, "magpie");
-        assert_eq!(cfg.aria2_rpc_url, "http://127.0.0.1:6800/jsonrpc");
+        assert!(cfg.agent_disabled.is_empty());
+        assert!(cfg.custom_agents.is_empty());
+        assert_eq!(cfg.theme, "auto");
     }
 }

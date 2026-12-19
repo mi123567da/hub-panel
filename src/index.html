@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="styles/herdr-workspace-layout.css" />
   <link rel="stylesheet" href="styles/herdr-controls.css" />
   <link rel="stylesheet" href="styles/hive.css" />
+  <link rel="stylesheet" href="styles/plugins.css" />
   <link rel="stylesheet" href="styles/project-files.css" />
   <link rel="stylesheet" href="styles/attachments.css" />
   <link rel="stylesheet" href="styles/herdr-library.css" />
@@ -31,15 +32,8 @@
           <span>活跃 Agent</span>
           <strong id="top-agent-count">--</strong>
         </div>
-        <div class="metric-chip" id="metric-quota">
-          <span>最低额度</span>
-          <strong id="top-quota-pct">--</strong>
-        </div>
-        <div class="metric-chip" id="metric-aria2">
-          <span>aria2 ↓</span>
-          <strong id="top-aria2-speed">--</strong>
-        </div>
-        <div class="metric-chip is-mock is-hidden" id="mock-badge" style="display: none;">MOCK 预览</div>
+        <div id="plugin-metrics"></div>
+        <div class="metric-chip is-mock is-hidden" id="mock-badge" style="display: none;">模拟数据</div>
       </div>
 
       <div class="topbar-drag" data-tauri-drag-region></div>
@@ -102,24 +96,15 @@
             <path d="M6 9v6a3 3 0 0 0 3 3h6M6 12h9a3 3 0 0 0 3-3"/>
           </svg>
         </button>
-        <button class="rail-btn" data-view="magpie" title="Magpie 订阅额度监控" aria-label="Magpie">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-            <rect x="3" y="4" width="18" height="16" />
-            <line x1="7" y1="15" x2="7" y2="11" />
-            <line x1="12" y1="15" x2="12" y2="8" />
-            <line x1="17" y1="15" x2="17" y2="10" />
-          </svg>
-        </button>
-        <button class="rail-btn" data-view="aria2" title="aria2 下载控制" aria-label="aria2">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-            <path d="M12 3v12" />
-            <polyline points="7 10 12 15 17 10" />
-            <path d="M4 19h16" />
-          </svg>
-        </button>
+        <div id="plugin-nav"></div>
       </div>
 
       <div class="rail-group">
+        <button class="rail-btn" data-view="plugins" title="插件管理" aria-label="插件">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 17h6m-3-3v6" />
+          </svg>
+        </button>
         <button class="rail-btn" data-view="settings" title="设置" aria-label="设置">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
             <circle cx="12" cy="12" r="3" />
@@ -132,8 +117,7 @@
     <!-- 3. Main Workspace (Keep-Alive via display: none) -->
     <main class="workspace">
       <section class="view-panel" id="view-herdr"></section>
-      <section class="view-panel is-hidden" id="view-magpie"></section>
-      <section class="view-panel is-hidden" id="view-aria2"></section>
+      <section class="view-panel is-hidden" id="view-plugins"></section>
       <section class="view-panel is-hidden" id="view-settings"></section>
     </main>
   </div>

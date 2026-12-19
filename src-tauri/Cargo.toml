@@ -1,7 +1,7 @@
 [package]
 name = "hub-panel"
 version = "0.1.0"
-description = "Local unified aggregation console for Codeg, Magpie, and aria2"
+description = "Local desktop workspace for AI agents, Swarm collaboration, and plugins"
 authors = ["Hub Panel"]
 edition = "2021"
 

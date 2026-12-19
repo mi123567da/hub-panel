@@ -1,16 +1,28 @@
-import { api } from "../api.js";
 import {
-  DEFAULT_CONFIG,
   escapeHtml,
   formatBytes,
   formatSpeed,
-  notifyStore,
-  savePartialConfig,
-  store,
-  subscribeStore,
-} from "../store.js";
+} from "../../scripts/store.js";
 
-export function initAria2View(container) {
+export const createState = ()=>({
+    online: false,
+    error: "",
+    stat: {
+      download_speed: 0,
+      upload_speed: 0,
+      num_active: 0,
+      num_waiting: 0,
+      num_stopped: 0,
+    },
+    active: [],
+    waiting: [],
+    stopped: [],
+    filter: "all",
+  });
+
+export function initAria2View(ctx,state) {
+  const container=ctx.root;
+  const urlDefault=ctx.manifest.fields.find(f=>f.key==="url").default;
   container.innerHTML = `
     <div class="view-header">
       <div class="view-title-group">
@@ -145,6 +157,7 @@ export function initAria2View(container) {
   const modalEl = container.querySelector("#aria2-confirm-modal");
   if (modalEl && modalEl.parentElement !== document.body) {
     document.body.appendChild(modalEl);
+    ctx.onDispose(()=>modalEl.remove());
   }
   const modalTitleEl = modalEl.querySelector("#aria2-modal-title");
   const modalTargetEl = modalEl.querySelector("#aria2-modal-target");
@@ -155,10 +168,9 @@ export function initAria2View(container) {
   const modalConfirmBtn = modalEl.querySelector("#aria2-modal-confirm");
   const modalXBtn = modalEl.querySelector("#aria2-modal-x");
 
-  const INTERCEPT_KEY = "hub_aria2_confirm_intercept";
-  confirmInterceptEl.checked = localStorage.getItem(INTERCEPT_KEY) === "1";
+  confirmInterceptEl.checked = ctx.storage.get("intercept",localStorage.getItem("hub_aria2_confirm_intercept")==="1");
   confirmInterceptEl.addEventListener("change", () => {
-    localStorage.setItem(INTERCEPT_KEY, confirmInterceptEl.checked ? "1" : "0");
+    ctx.storage.set("intercept",confirmInterceptEl.checked);
   });
 
   const cntAll = container.querySelector("#cnt-all");
@@ -176,10 +188,11 @@ export function initAria2View(container) {
   let pendingRefresh = false;
 
   function syncInlineInputs() {
-    inlineUrlInput.value = store.config.aria2_rpc_url || DEFAULT_CONFIG.aria2_rpc_url;
-    inlineSecretInput.value = store.config.aria2_secret || "";
-    inlineDirInput.value = store.config.aria2_download_dir || "";
-    inlineSplitInput.value = String(store.config.aria2_split || 16);
+    inlineUrlInput.value = ctx.settings.get().url || urlDefault;
+    inlineSecretInput.value = "";
+    inlineSecretInput.placeholder=ctx.settings.get().hasSecret ? "已配置，留空保留" : "未配置";
+    inlineDirInput.value = ctx.settings.get().dir || "";
+    inlineSplitInput.value = String(ctx.settings.get().split || 16);
   }
 
   function openInlineConfig() {
@@ -196,13 +209,13 @@ export function initAria2View(container) {
   });
 
   inlineTestBtn.addEventListener("click", async () => {
-    const url = inlineUrlInput.value.trim() || DEFAULT_CONFIG.aria2_rpc_url;
+    const url = inlineUrlInput.value.trim() || urlDefault;
     const secret = inlineSecretInput.value.trim();
     inlineTestBtn.disabled = true;
     inlineTestStatus.className = "inline-test-status";
     inlineTestStatus.textContent = "正在测试连接...";
     try {
-      const ov = await api.getAria2Overview(url, secret);
+      const ov = await ctx.call("test",{url,...(secret ? {secret} : {})});
       inlineTestStatus.className = "inline-test-status is-ok";
       inlineTestStatus.textContent = `连接成功：活跃 ${ov.stat.num_active} / 等待 ${ov.stat.num_waiting} / 已停 ${ov.stat.num_stopped}`;
     } catch (err) {
@@ -226,22 +239,16 @@ export function initAria2View(container) {
   inlineCfgForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     inlineSaveBtn.disabled = true;
-    const nextUrl = inlineUrlInput.value.trim() || DEFAULT_CONFIG.aria2_rpc_url;
+    const nextUrl = inlineUrlInput.value.trim() || urlDefault;
     const nextSecret = inlineSecretInput.value.trim();
     const nextDir = inlineDirInput.value.trim();
     const nextSplit = Math.max(1, Math.min(64, Number(inlineSplitInput.value) || 16));
     try {
-      await savePartialConfig(api, {
-        aria2_rpc_url: nextUrl,
-        aria2_secret: nextSecret,
-        aria2_download_dir: nextDir,
-        aria2_split: nextSplit,
-      });
-      await api.setAria2GlobalOptions(nextUrl, nextSecret, nextDir, nextSplit).catch(() => {});
-      await refresh();
+      await ctx.settings.update({url:nextUrl,...(nextSecret ? {secret:nextSecret} : {}),dir:nextDir,split:nextSplit});
+      await ctx.call("options");
       inlineCfgForm.classList.add("is-hidden");
     } catch (err) {
-      store.aria2.error = String(err?.message || err);
+      state.error = String(err?.message || err);
       render();
     } finally {
       inlineSaveBtn.disabled = false;
@@ -249,19 +256,17 @@ export function initAria2View(container) {
   });
 
   syncInlineInputs();
-  subscribeStore((topic) => {
-    if (topic === "config") syncInlineInputs();
-  });
+  ctx.settings.onChange(syncInlineInputs);
 
   function showNextModal() {
-    if (activeModalItem || !pendingQueue.length) return;
+    if (ctx.signal.aborted || activeModalItem || !pendingQueue.length) return;
     activeModalItem = pendingQueue.shift();
     if (activeModalItem.mode === "add") {
       modalTitleEl.textContent = "确认添加下载";
       modalTargetEl.textContent = activeModalItem.uri;
       modalOptsRowEl.style.display = "grid";
-      modalDirInput.value = store.config.aria2_download_dir || "";
-      modalSplitInput.value = String(store.config.aria2_split || 16);
+      modalDirInput.value = ctx.settings.get().dir || "";
+      modalSplitInput.value = String(ctx.settings.get().split || 16);
       modalCancelBtn.textContent = "取消";
       modalConfirmBtn.textContent = "确认开始";
     } else {
@@ -270,7 +275,7 @@ export function initAria2View(container) {
       modalOptsRowEl.style.display = "none";
       modalCancelBtn.textContent = "取消并删除";
       modalConfirmBtn.textContent = "确认继续下载";
-      api.focusWindow?.();
+      ctx.workspace.focus();
     }
     modalEl.classList.remove("is-hidden");
   }
@@ -287,10 +292,10 @@ export function initAria2View(container) {
     closeModal();
     if (!item || item.mode !== "intercept") return;
     try {
-      await api.controlAria2(store.config.aria2_rpc_url, store.config.aria2_secret, "remove", item.task.gid);
+      await ctx.call("control",{action:"remove",gid:item.task.gid});
       await refresh();
     } catch (err) {
-      store.aria2.error = String(err?.message || err);
+      state.error = String(err?.message || err);
       render();
     }
   });
@@ -303,37 +308,31 @@ export function initAria2View(container) {
       if (item.mode === "add") {
         const dir = modalDirInput.value.trim() || null;
         const split = Math.max(1, Math.min(64, Number(modalSplitInput.value) || 16));
-        const gid = await api.addAria2Uri(
-          store.config.aria2_rpc_url,
-          store.config.aria2_secret,
-          item.uri,
-          dir,
-          split
-        );
+        const gid = await ctx.call("addUri",{uri:item.uri,dir,split});
         if (gid) {
           knownGids.add(gid);
           panelSubmittedGids.add(gid);
         }
         uriInput.value = "";
       } else {
-        await api.controlAria2(store.config.aria2_rpc_url, store.config.aria2_secret, "unpause", item.task.gid);
+        await ctx.call("control",{action:"unpause",gid:item.task.gid});
       }
       await refresh();
     } catch (err) {
-      store.aria2.error = String(err?.message || err);
+      state.error = String(err?.message || err);
       render();
     }
   });
 
   function splitStopped() {
-    const stopped = store.aria2.stopped || [];
+    const stopped = state.stopped || [];
     const complete = stopped.filter((t) => t.status === "complete");
     const error = stopped.filter((t) => t.status !== "complete");
     return { complete, error };
   }
 
   function getFilteredTasks() {
-    const { active, waiting, filter } = store.aria2;
+    const { active, waiting, filter } = state;
     const { complete, error } = splitStopped();
     if (filter === "active") return active;
     if (filter === "waiting") return waiting;
@@ -343,7 +342,7 @@ export function initAria2View(container) {
   }
 
   function render() {
-    const { online, error, stat, active, waiting } = store.aria2;
+    const { online, error, stat, active, waiting } = state;
     const { complete, error: errorTasks } = splitStopped();
 
     statusBadge.className = `status-badge ${online ? "is-online" : error ? "is-offline" : ""}`;
@@ -428,26 +427,24 @@ export function initAria2View(container) {
   }
 
   async function refresh() {
+    if (ctx.signal.aborted) return;
     if (refreshing) {
       pendingRefresh = true;
       return;
     }
     refreshing = true;
     try {
-      const overview = await api.getAria2Overview(
-        store.config.aria2_rpc_url,
-        store.config.aria2_secret
-      );
-      store.aria2.online = true;
-      store.aria2.error = "";
-      store.aria2.stat = overview.stat;
-      store.aria2.active = overview.active || [];
-      store.aria2.waiting = overview.waiting || [];
-      store.aria2.stopped = overview.stopped || [];
+      const overview = await ctx.call("overview");
+      state.online = true;
+      state.error = "";
+      state.stat = overview.stat;
+      state.active = overview.active || [];
+      state.waiting = overview.waiting || [];
+      state.stopped = overview.stopped || [];
 
-      const liveList = [...store.aria2.active, ...store.aria2.waiting];
+      const liveList = [...state.active, ...state.waiting];
       if (!baselineInitialized) {
-        for (const t of [...liveList, ...store.aria2.stopped]) {
+        for (const t of [...liveList, ...state.stopped]) {
           knownGids.add(t.gid);
         }
         baselineInitialized = true;
@@ -456,8 +453,7 @@ export function initAria2View(container) {
           if (!knownGids.has(t.gid) && !panelSubmittedGids.has(t.gid)) {
             knownGids.add(t.gid);
             if (t.status === "active" || t.status === "waiting") {
-              await api
-                .controlAria2(store.config.aria2_rpc_url, store.config.aria2_secret, "pause", t.gid)
+              await ctx.call("control",{action:"pause",gid:t.gid})
                 .catch(() => {});
               pendingQueue.push({ mode: "intercept", task: t });
             }
@@ -468,13 +464,16 @@ export function initAria2View(container) {
         for (const t of liveList) knownGids.add(t.gid);
       }
     } catch (err) {
-      store.aria2.online = false;
-      store.aria2.error = String(err?.message || err);
+      state.online = false;
+      state.error = String(err?.message || err);
     } finally {
       refreshing = false;
     }
     render();
-    notifyStore("aria2");
+    if (ctx.signal.aborted) return;
+    ctx.metric("aria2 ↓",state.online ? formatSpeed(state.stat.download_speed) : "离线");
+    ctx.status(state.online ? "online" : "offline",state.online ? `${state.stat.num_active} 个下载中 · ${state.stat.num_waiting} 个等待中` : state.error);
+    ctx.changed();
     if (pendingRefresh) {
       pendingRefresh = false;
       await refresh();
@@ -490,14 +489,7 @@ export function initAria2View(container) {
       return;
     }
     addBtn.disabled = true;
-    api
-      .addAria2Uri(
-        store.config.aria2_rpc_url,
-        store.config.aria2_secret,
-        uri,
-        store.config.aria2_download_dir || null,
-        store.config.aria2_split || 16
-      )
+    ctx.call("addUri",{uri})
       .then((gid) => {
         if (gid) {
           knownGids.add(gid);
@@ -507,7 +499,7 @@ export function initAria2View(container) {
         return refresh();
       })
       .catch((err) => {
-        store.aria2.error = String(err?.message || err);
+        state.error = String(err?.message || err);
         render();
       })
       .finally(() => {
@@ -526,7 +518,7 @@ export function initAria2View(container) {
   filterTabsEl.addEventListener("click", (e) => {
     const btn = e.target.closest(".tab-btn");
     if (!btn) return;
-    store.aria2.filter = btn.dataset.filter;
+    state.filter = btn.dataset.filter;
     for (const el of filterTabsEl.querySelectorAll(".tab-btn")) {
       el.classList.toggle("is-active", el === btn);
     }
@@ -537,9 +529,9 @@ export function initAria2View(container) {
     const openBtn = e.target.closest("button[data-open-file]");
     if (openBtn) {
       try {
-        await api.openAria2File(openBtn.dataset.openFile);
+        await ctx.call("open",{path:openBtn.dataset.openFile});
       } catch (err) {
-        store.aria2.error = String(err?.message || err);
+        state.error = String(err?.message || err);
         render();
       }
       return;
@@ -547,9 +539,9 @@ export function initAria2View(container) {
     const revealBtn = e.target.closest("button[data-reveal-file]");
     if (revealBtn) {
       try {
-        await api.revealAria2InFolder(revealBtn.dataset.revealFile);
+        await ctx.call("reveal",{path:revealBtn.dataset.revealFile});
       } catch (err) {
-        store.aria2.error = String(err?.message || err);
+        state.error = String(err?.message || err);
         render();
       }
       return;
@@ -558,39 +550,27 @@ export function initAria2View(container) {
     if (!btn) return;
     btn.disabled = true;
     try {
-      await api.controlAria2(
-        store.config.aria2_rpc_url,
-        store.config.aria2_secret,
-        btn.dataset.action,
-        btn.dataset.gid
-      );
+      await ctx.call("control",{action:btn.dataset.action,gid:btn.dataset.gid});
       await refresh();
     } catch (err) {
-      store.aria2.error = String(err?.message || err);
+      state.error = String(err?.message || err);
       render();
     }
   });
 
   pauseAllBtn.addEventListener("click", async () => {
     try {
-      await api.controlAria2(
-        store.config.aria2_rpc_url,
-        store.config.aria2_secret,
-        "pauseAll",
-        ""
-      );
+      await ctx.call("pauseAll");
       await refresh();
     } catch (err) {
-      store.aria2.error = String(err?.message || err);
+      state.error = String(err?.message || err);
       render();
     }
   });
 
   refreshBtn.addEventListener("click", refresh);
   retryBtn.addEventListener("click", refresh);
-  api.listen("aria2-event", () => {
-    refresh();
-  });
+  ctx.onNative("aria2-event",()=>refresh()).catch(e=>ctx.status("error",e.message));
 
-  return { refresh };
+  return {refresh,focus:()=>uriInput.focus()};
 }

@@ -1,5 +1,5 @@
-import { escapeHtml, formatCompactNumber } from "../store.js";
-import { formatShortDateTime } from "../ui-utils.js";
+import { escapeHtml, formatCompactNumber } from "../../scripts/store.js";
+import { formatShortDateTime } from "../../scripts/ui-utils.js";
 
 function niceScale(maxVal) {
   if (!maxVal || maxVal <= 0) return 100;
@@ -515,5 +515,5 @@ export function createMonoUsageController(hostEl, { loadQuotaHistory }) {
     }
   }
 
-  return { render };
+  return {render,dispose:()=>tooltipEl?.remove()};
 }

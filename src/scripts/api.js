@@ -1,10 +1,9 @@
-import { DEFAULT_CONFIG, readLocalConfig, writeLocalConfig } from "./store.js";
+import { readLocalConfig, writeLocalConfig } from "./store.js";
 
 const tauriGlobal = () => window.__TAURI__;
 export const isTauriEnv = () => Boolean(tauriGlobal()?.core?.invoke);
 
 const mockEventListeners = new Map();
-let mockIntervalStarted = false;
 
 const mockState = {
   folders: [
@@ -164,233 +163,6 @@ const mockState = {
       },
     ],
   },
-  quotas: [
-    {
-      id: "codex:sample1@example.com",
-      provider: "codex",
-      display_name: "ChatGPT",
-      account: "sample1@example.com",
-      kind: "account",
-      enabled: true,
-      plan: "plus",
-      status: "active",
-      error: null,
-      windows: [
-        { name: "5 hours", label: "5h", remaining_pct: 92.0, used_pct: 8.0, reset_at: new Date(Date.now() + 3.5 * 3600_000).toISOString(), aside: false },
-        { name: "7 days", label: "7d", remaining_pct: 14.0, used_pct: 86.0, reset_at: new Date(Date.now() + 42 * 3600_000).toISOString(), aside: false },
-      ],
-      min_remaining_pct: 14.0,
-    },
-    {
-      id: "codex:backup@example.com",
-      provider: "codex",
-      display_name: "ChatGPT",
-      account: "backup@example.com",
-      kind: "account",
-      enabled: true,
-      plan: "free",
-      status: "active",
-      error: null,
-      windows: [
-        { name: "30 days", label: "30d", remaining_pct: 100.0, used_pct: 0.0, reset_at: "2026-12-30T10:56:25+08:00", aside: false },
-      ],
-      min_remaining_pct: 100.0,
-    },
-    {
-      id: "workbuddy:130****5893",
-      provider: "workbuddy",
-      display_name: "WorkBuddy",
-      account: "130****5893",
-      kind: "account",
-      enabled: true,
-      plan: "Free plan",
-      status: "active",
-      error: null,
-      windows: [
-        { name: "Credits", label: "Credits", remaining_pct: 0.0, used_pct: 100.0, display: "500 / 500", reset_at: "2026-12-31T15:59:59Z", aside: true },
-        { name: "Total credits", label: "Total credits", remaining_pct: 10.2, used_pct: 89.8, display: "4367.31 / 4864", reset_at: "2026-12-31T15:59:59Z", runs_out_at: "2027-01-04T16:00:46Z", aside: false },
-      ],
-      min_remaining_pct: 10.2,
-    },
-    {
-      id: "workbuddy:199****0313",
-      provider: "workbuddy",
-      display_name: "WorkBuddy",
-      account: "199****0313",
-      kind: "account",
-      enabled: true,
-      plan: "Free plan",
-      status: "active",
-      error: null,
-      windows: [
-        { name: "Total credits", label: "Total credits", remaining_pct: 76.5, used_pct: 23.5, display: "3825 / 5000", reset_at: "2026-12-31T15:59:59Z", aside: false },
-      ],
-      min_remaining_pct: 76.5,
-    },
-    {
-      id: "qwen-cn:f03b9e3940",
-      provider: "qwen-cn",
-      display_name: "Qwen (China)",
-      account: "sk-1…e9d3",
-      kind: "key",
-      enabled: true,
-      plan: null,
-      status: "active",
-      error: null,
-      windows: [],
-      min_remaining_pct: null,
-    },
-    {
-      id: "zcode:glm@example.com",
-      provider: "zcode",
-      display_name: "Zhipu GLM",
-      account: "glm-pro@example.com",
-      kind: "account",
-      enabled: true,
-      plan: "Pro",
-      status: "active",
-      error: null,
-      windows: [
-        { name: "5 hours", label: "5h", remaining_pct: 64.0, used_pct: 36.0, reset_at: new Date(Date.now() + 2.8 * 3600_000).toISOString(), aside: false },
-      ],
-      min_remaining_pct: 64.0,
-    },
-    {
-      id: "agy-cli:sample2@example.com",
-      provider: "agy-cli",
-      display_name: "Antigravity (local agy CLI)",
-      account: "sample2@example.com",
-      kind: "account",
-      enabled: true,
-      is_snapshot: false,
-      plan: "Pro",
-      status: "active",
-      error: null,
-      windows: [
-        { name: "Claude & GPT · 5 hours", label: "5h", remaining_pct: 100.0, used_pct: 0.0, reset_at: new Date(Date.now() + 4.2 * 3600_000).toISOString(), aside: false },
-        { name: "Gemini · 5 hours", label: "5h", remaining_pct: 86.8, used_pct: 13.2, reset_at: new Date(Date.now() + 2.1 * 3600_000).toISOString(), aside: false },
-      ],
-      min_remaining_pct: 86.8,
-    },
-    {
-      id: "gemini:disabled",
-      provider: "gemini",
-      display_name: "Gemini CLI",
-      account: "disabled@example.com",
-      kind: "account",
-      enabled: false,
-      plan: null,
-      status: "disabled",
-      error: null,
-      windows: [],
-      min_remaining_pct: null,
-    },
-  ],
-  usage: {
-    period: "30d",
-    calls: 12122,
-    errors: 32,
-    input_tokens: 60836568,
-    output_tokens: 7725924,
-    cache_read_tokens: 1791256427,
-    cost: 105.49,
-    ttft_ms: 1480,
-    models: [
-      { id: "workbuddy/deepseek-v4.1-flash", name: "deepseek-v4.1-flash", provider: "workbuddy", host: "130****5893", calls: 4543, errors: 10, retried: 19, canceled: 17, input_tokens: 18238964, output_tokens: 3945119, cache_read_tokens: 865534976, cost: 12.5, ttft_ms: 1210 },
-      { id: "codex/gpt-5.4", name: "gpt-5.4", provider: "codex", host: "sample1@example.com", calls: 2110, errors: 5, retried: 8, canceled: 4, input_tokens: 12100000, output_tokens: 1250000, cache_read_tokens: 410000000, cost: 48.2, ttft_ms: 1640 },
-      { id: "agy-cli/gemini-3-pro", name: "gemini-3-pro", provider: "agy-cli", host: "sample2@example.com", calls: 1840, errors: 3, retried: 6, canceled: 5, input_tokens: 14800000, output_tokens: 1620000, cache_read_tokens: 360000000, cost: 28.6, ttft_ms: 1390 },
-      { id: "qwen-cn/qwen3-coder", name: "qwen3-coder", provider: "qwen-cn", host: "sk-1…e9d3", calls: 980, errors: 2, retried: 3, canceled: 2, input_tokens: 6400000, output_tokens: 880000, cache_read_tokens: 120000000, cost: 16.19, ttft_ms: 1180 },
-    ],
-    sessions: [
-      { id: "mwqk904v8vznyjos17x", name: "alma", calls: 663, errors: 4, retried: 14, canceled: 4, input_tokens: 6692617, output_tokens: 96462, cache_read_tokens: 143042304, cost: 35.52, ttft_ms: 1520 },
-    ],
-    agents: [
-      { id: "pi", name: "pi", calls: 5200, errors: 11, retried: 24, canceled: 19, input_tokens: 24000000, output_tokens: 3100000, cache_read_tokens: 720000000, cost: 42.1, ttft_ms: 1380 },
-      { id: "codex", name: "codex", calls: 2110, errors: 5, retried: 8, canceled: 4, input_tokens: 12100000, output_tokens: 1250000, cache_read_tokens: 410000000, cost: 48.2, ttft_ms: 1640 },
-      { id: "antigravity", name: "antigravity", calls: 1840, errors: 3, retried: 6, canceled: 5, input_tokens: 14800000, output_tokens: 1620000, cache_read_tokens: 360000000, cost: 15.19, ttft_ms: 1390 },
-    ],
-    providers: [
-      { id: "workbuddy", name: "workbuddy", calls: 4543, errors: 10, retried: 19, canceled: 17, input_tokens: 18238964, output_tokens: 3945119, cache_read_tokens: 865534976, cost: 12.5, ttft_ms: 1210 },
-      { id: "codex", name: "codex", calls: 2110, errors: 5, retried: 8, canceled: 4, input_tokens: 12100000, output_tokens: 1250000, cache_read_tokens: 410000000, cost: 48.2, ttft_ms: 1640 },
-      { id: "agy-cli", name: "agy-cli", calls: 1840, errors: 3, retried: 6, canceled: 5, input_tokens: 14800000, output_tokens: 1620000, cache_read_tokens: 360000000, cost: 28.6, ttft_ms: 1390 },
-    ],
-    series: [
-      { id: "2026-12-08", name: "12/8", host: "2026-12-08", calls: 512, errors: 1, retried: 2, canceled: 4, input_tokens: 2120000, output_tokens: 410000, cache_read_tokens: 64200000, cost: 8.40, ttft_ms: 1320 },
-      { id: "2026-12-07", name: "12/7", host: "2026-12-07", calls: 436, errors: 0, retried: 1, canceled: 8, input_tokens: 1542288, output_tokens: 329264, cache_read_tokens: 56010527, cost: 6.10, ttft_ms: 1410 },
-      { id: "2026-12-06", name: "12/6", host: "2026-12-06", calls: 279, errors: 3, retried: 2, canceled: 6, input_tokens: 900229, output_tokens: 259819, cache_read_tokens: 13495807, cost: 3.21, ttft_ms: 1546 },
-      { id: "2026-12-05", name: "12/5", host: "2026-12-05", calls: 0, errors: 0, retried: 0, canceled: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cost: 0, ttft_ms: null },
-      { id: "2026-12-04", name: "12/4", host: "2026-12-04", calls: 618, errors: 2, retried: 4, canceled: 3, input_tokens: 3180000, output_tokens: 540000, cache_read_tokens: 82400000, cost: 11.2, ttft_ms: 1290 },
-      { id: "2026-12-03", name: "12/3", host: "2026-12-03", calls: 390, errors: 1, retried: 2, canceled: 1, input_tokens: 1740000, output_tokens: 295000, cache_read_tokens: 48900000, cost: 5.8, ttft_ms: 1470 },
-      { id: "2026-12-02", name: "12/2", host: "2026-12-02", calls: 745, errors: 4, retried: 5, canceled: 6, input_tokens: 4120000, output_tokens: 685000, cache_read_tokens: 95600000, cost: 14.8, ttft_ms: 1620 },
-      { id: "2026-12-01", name: "12/1", host: "2026-12-01", calls: 310, errors: 0, retried: 1, canceled: 2, input_tokens: 1290000, output_tokens: 215000, cache_read_tokens: 39200000, cost: 4.9, ttft_ms: 1380 },
-      { id: "2026-11-30", name: "11/30", host: "2026-11-30", calls: 488, errors: 2, retried: 3, canceled: 4, input_tokens: 2340000, output_tokens: 412000, cache_read_tokens: 58300000, cost: 7.4, ttft_ms: 1440 },
-      { id: "2026-11-29", name: "11/29", host: "2026-11-29", calls: 154, errors: 0, retried: 0, canceled: 1, input_tokens: 640000, output_tokens: 118000, cache_read_tokens: 19400000, cost: 2.1, ttft_ms: 1260 },
-      { id: "2026-11-28", name: "11/28", host: "2026-11-28", calls: 562, errors: 1, retried: 2, canceled: 2, input_tokens: 2890000, output_tokens: 495000, cache_read_tokens: 71100000, cost: 9.6, ttft_ms: 1510 },
-      { id: "2026-11-27", name: "11/27", host: "2026-11-27", calls: 405, errors: 1, retried: 1, canceled: 3, input_tokens: 1980000, output_tokens: 340000, cache_read_tokens: 44700000, cost: 6.3, ttft_ms: 1420 },
-    ],
-  },
-  historyRows: [
-    { provider: "agy-cli", user: "sample3@example.com", window_name: "Claude & GPT · 5 hours", left_pct: 84.0, at: "2026-12-07T19:50:00+08:00", resets_at: "2026-12-07T23:00:00+08:00" },
-    { provider: "codex", user: "sample1@example.com", window_name: "7 days", left_pct: 7.0, at: "2026-12-07T20:16:25+08:00", resets_at: "2026-12-10T15:38:13+08:00" },
-  ],
-  aria2Tasks: [
-    {
-      gid: "2089b05ecca3d829",
-      status: "active",
-      name: "ubuntu-24.04.2-live-server-amd64.iso",
-      file_path: "D:/Downloads/ubuntu-24.04.2-live-server-amd64.iso",
-      dir: "D:/Downloads",
-      total_length: 2780000000,
-      completed_length: 1490000000,
-      download_speed: 14680064,
-      upload_speed: 262144,
-      connections: 16,
-      progress_pct: 53.6,
-      error_message: null,
-    },
-    {
-      gid: "9c1147ab0192fe02",
-      status: "waiting",
-      name: "rust-1.99.1-x86_64-pc-windows-msvc.tar.gz",
-      file_path: "D:/Downloads/rust-1.99.1-x86_64-pc-windows-msvc.tar.gz",
-      dir: "D:/Downloads",
-      total_length: 412000000,
-      completed_length: 0,
-      download_speed: 0,
-      upload_speed: 0,
-      connections: 0,
-      progress_pct: 0,
-      error_message: null,
-    },
-    {
-      gid: "3f22019cd8a01122",
-      status: "complete",
-      name: "tauri-webview2-bootstrapper.exe",
-      file_path: "D:/Downloads/tauri-webview2-bootstrapper.exe",
-      dir: "D:/Downloads",
-      total_length: 1840000,
-      completed_length: 1840000,
-      download_speed: 0,
-      upload_speed: 0,
-      connections: 0,
-      progress_pct: 100,
-      error_message: null,
-    },
-    {
-      gid: "err0019cd8a01199",
-      status: "error",
-      name: "broken-mirror-model.safetensors",
-      file_path: "D:/Downloads/broken-mirror-model.safetensors",
-      dir: "D:/Downloads",
-      total_length: 900000000,
-      completed_length: 12000000,
-      download_speed: 0,
-      upload_speed: 0,
-      connections: 0,
-      progress_pct: 1.3,
-      error_message: "HTTP 403 Forbidden",
-    },
-  ],
   muse: {
     chief_name: "中枢",
     chief_avatar: "assets/gijinka/agy.png",
@@ -476,18 +248,6 @@ const mockState = {
       },
     ],
   },
-  magpieModels: [
-    { id: "agy-cli/gemini-4-hydrogen", display_name: "Gemini 4 Hydrogen", magpie_label: "Gemini 4 Hydrogen · Antigravity", owned_by: "agy-cli", context_length: 1048576, reasoning: true, reasoning_levels: ["low", "medium", "high"] },
-    { id: "agy-cli/gemini-4-neon", display_name: "Gemini 4 Neon", magpie_label: "Gemini 4 Neon · Antigravity", owned_by: "agy-cli", context_length: 1048576, reasoning: true, reasoning_levels: ["low", "medium", "high"] },
-    { id: "agy-cli/claude-opus-5-5", display_name: "Claude Opus 5.5", magpie_label: "Claude Opus 5.5 · Antigravity", owned_by: "agy-cli", context_length: 1000000, reasoning: true, reasoning_levels: ["low", "medium", "high"] },
-    { id: "codex/gpt-6.2-sol", display_name: "GPT-6.2-Sol", magpie_label: "GPT-6.2-Sol · ChatGPT", owned_by: "codex", context_length: 400000, reasoning: true, reasoning_levels: ["low", "medium", "high", "xhigh"] },
-    { id: "codex/gpt-6.2-astra", display_name: "GPT-6.2-Astra", magpie_label: "GPT-6.2-Astra · ChatGPT", owned_by: "codex", context_length: 400000, reasoning: true, reasoning_levels: ["low", "medium", "high", "xhigh"] },
-    { id: "qwen-cn/qwen4-35b-a3b", display_name: "Qwen4 35B-A3B", magpie_label: "Qwen4 35B-A3B · Qwen", owned_by: "qwen-cn", context_length: 991808, reasoning: true, reasoning_levels: ["none", "low", "high", "xhigh"] },
-    { id: "qwen-cn/qwen4-max", display_name: "Qwen4 Max", magpie_label: "Qwen4 Max · Qwen", owned_by: "qwen-cn", context_length: 1048576, reasoning: true, reasoning_levels: ["low", "medium", "high"] },
-    { id: "zcode/GLM-5.4", display_name: "GLM-5.4", magpie_label: "GLM-5.4 · ZCode", owned_by: "zcode", context_length: 1048576, reasoning: true, reasoning_levels: ["low", "high", "max"] },
-    { id: "local/qwen4-35b-a3b-apex-i-compact", display_name: "qwen4-35b-a3b-apex-i-compact", magpie_label: "qwen4-35b-a3b-apex-i-compact · local", owned_by: "local", context_length: 131072, reasoning: false, reasoning_levels: [] },
-    { id: "opencode-zen-free/seaglass-alpha-free", display_name: "Seaglass Alpha Free", magpie_label: "Seaglass Alpha Free · OpenCode Zen Free", owned_by: "opencode-zen-free", context_length: 200000, reasoning: true, reasoning_levels: ["low", "medium", "high"] },
-  ],
   docs: {
     soul_md: "# SOUL.md — 中枢人格与准则\n\n- **身份**: 本地全能中枢总调度（私人参谋 + 工程协调者）。\n- **表达**: 结论先行、短句为主、中文汇报、技术标识符保留英文。\n- **边界**: 只在需要并行编排或修改系统状态时产出方案供确认；日常提问直接作答。",
     agents_md: "# AGENTS.md — 群聊与多 Agent 协作手册\n\n- **Antigravity**: UI / 前端设计 / 系统分析与全局协调。\n- **Codex (`gpt-6.2-sol`)**: Rust 后端 / 算法重构 / 单元测试。\n- **Pi**: 敏捷脚本与快速验证。\n- **OMP (`custom:omp`)**: 轻量专项代理。\n\n在 Swarm 群聊中使用 `@agent` 点名即可拉起对应成员接力回复。",
@@ -505,27 +265,6 @@ function emitMock(eventName, payload) {
   }
 }
 
-function ensureMockTicker() {
-  if (mockIntervalStarted) return;
-  mockIntervalStarted = true;
-  setInterval(() => {
-    for (const task of mockState.aria2Tasks) {
-      if (task.status === "active") {
-        task.completed_length = Math.min(
-          task.total_length,
-          task.completed_length + task.download_speed * 1.5
-        );
-        task.progress_pct =
-          task.total_length > 0 ? (task.completed_length / task.total_length) * 100 : 0;
-        if (task.completed_length >= task.total_length) {
-          task.status = "complete";
-          task.download_speed = 0;
-        }
-      }
-    }
-  }, 1500);
-}
-
 async function invokeCmd(cmd, args = {}) {
   if (isTauriEnv()) {
     return tauriGlobal().core.invoke(cmd, args);
@@ -534,7 +273,6 @@ async function invokeCmd(cmd, args = {}) {
       (["herdr_agent_send", "herdr_continue_agent_session"].includes(cmd) && args.attachments?.length)) {
     throw new Error("浏览器预览不能上传或读取本机附件，请使用 Panel 桌面客户端。");
   }
-  ensureMockTicker();
   switch (cmd) {
     case "herdr_approvals_pending":
       return [];
@@ -543,7 +281,8 @@ async function invokeCmd(cmd, args = {}) {
     case "hub_focus_window":
       return null;
     case "hub_copy_text":
-      return null;
+      if (!navigator.clipboard?.writeText) throw Error("浏览器不支持复制，请使用桌面客户端");
+      return navigator.clipboard.writeText(args.text);
     case "hub_get_window_state":
       return { maximized: false, focused: true };
     case "hub_pick_folder":
@@ -553,99 +292,14 @@ async function invokeCmd(cmd, args = {}) {
     case "hub_load_config":
       return readLocalConfig();
     case "hub_save_config": {
-      const merged = { ...DEFAULT_CONFIG, ...args.config };
+      const merged = { ...readLocalConfig(), ...args.config };
       writeLocalConfig(merged);
       return merged;
     }
-    case "magpie_get_quotas": {
-      const lowest = mockState.quotas.reduce((min, item) => {
-        if (item.enabled === false || item.error || item.min_remaining_pct === null || item.min_remaining_pct === undefined) {
-          return min;
-        }
-        return min === null ? item.min_remaining_pct : Math.min(min, item.min_remaining_pct);
-      }, null);
-      return {
-        items: mockState.quotas,
-        lowest_remaining_pct: lowest,
-        usage: mockState.usage,
-        fetched_at_ms: Date.now(),
-      };
-    }
-    case "magpie_get_history":
-      return { items: [], rows: mockState.historyRows, raw: mockState.historyRows };
-    case "magpie_list_models":
-      return structuredClone(mockState.magpieModels);
-    case "aria2_get_overview": {
-      const active = mockState.aria2Tasks.filter((t) => t.status === "active");
-      const waiting = mockState.aria2Tasks.filter((t) => t.status === "waiting" || t.status === "paused");
-      const stopped = mockState.aria2Tasks.filter((t) => t.status === "complete" || t.status === "removed" || t.status === "error");
-      const dl = active.reduce((acc, t) => acc + t.download_speed, 0);
-      const ul = active.reduce((acc, t) => acc + t.upload_speed, 0);
-      return {
-        stat: {
-          download_speed: dl,
-          upload_speed: ul,
-          num_active: active.length,
-          num_waiting: waiting.length,
-          num_stopped: stopped.length,
-        },
-        active,
-        waiting,
-        stopped,
-      };
-    }
-    case "aria2_add_uri": {
-      const uri = String(args.uri || "").trim();
-      if (!uri) throw new Error("下载链接不能为空");
-      const gid = Math.random().toString(16).slice(2, 18);
-      const seg = uri.split("?")[0].split("/").filter(Boolean).pop() || `download-${gid.slice(0, 6)}`;
-      const dir = args.dir || "D:/Downloads";
-      mockState.aria2Tasks.unshift({
-        gid,
-        status: "active",
-        name: seg,
-        file_path: `${dir}/${seg}`,
-        dir,
-        total_length: 524288000,
-        completed_length: 10485760,
-        download_speed: 6291456,
-        upload_speed: 65536,
-        connections: Number(args.split || 8),
-        progress_pct: 2.0,
-        error_message: null,
-      });
-      return gid;
-    }
-    case "aria2_set_global_options":
-      return "OK";
-    case "aria2_open_file":
-    case "aria2_reveal_in_folder":
-      throw new Error("浏览器预览模式无法调用系统打开文件，请在 Tauri 客户端中使用。");
-    case "aria2_control": {
-      const { action, gid } = args;
-      const idx = mockState.aria2Tasks.findIndex((t) => t.gid === gid);
-      if (action === "pauseAll") {
-        for (const t of mockState.aria2Tasks) {
-          if (t.status === "active") {
-            t.status = "paused";
-            t.download_speed = 0;
-          }
-        }
-        return "OK";
-      }
-      if (idx === -1) return "OK";
-      const task = mockState.aria2Tasks[idx];
-      if (action === "pause") {
-        task.status = "paused";
-        task.download_speed = 0;
-      } else if (action === "unpause") {
-        task.status = "active";
-        task.download_speed = 8388608;
-      } else if (action === "remove" || action === "removeDownloadResult") {
-        mockState.aria2Tasks.splice(idx, 1);
-      }
-      return gid;
-    }
+    case "plugin_list":
+    case "plugin_configure":
+    case "plugin_invoke":
+      return (await import("../plugins/preview.js")).invokePreview(cmd,args);
     case "herdr_agent_list":
       return mockState.agentSessions;
     case "herdr_agent_create": {
@@ -1245,22 +899,10 @@ export const api = {
   loadConfig: () => invokeCmd("hub_load_config"),
   copyText: (text) => invokeCmd("hub_copy_text", { text }),
   saveConfig: (config) => invokeCmd("hub_save_config", { config }),
-  getMagpieQuotas: (baseUrl, token) =>
-    invokeCmd("magpie_get_quotas", { baseUrl, token }),
-  getMagpieHistory: (baseUrl, token) =>
-    invokeCmd("magpie_get_history", { baseUrl, token }),
-  magpieListModels: (baseUrl = null, token = null) =>
-    invokeCmd("magpie_list_models", { baseUrl, token }),
-  getAria2Overview: (rpcUrl, secret) =>
-    invokeCmd("aria2_get_overview", { rpcUrl, secret }),
-  addAria2Uri: (rpcUrl, secret, uri, dir = null, split = null) =>
-    invokeCmd("aria2_add_uri", { rpcUrl, secret, uri, dir, split }),
-  setAria2GlobalOptions: (rpcUrl, secret, dir = null, split = null) =>
-    invokeCmd("aria2_set_global_options", { rpcUrl, secret, dir, split }),
-  openAria2File: (path) => invokeCmd("aria2_open_file", { path }),
-  revealAria2InFolder: (path) => invokeCmd("aria2_reveal_in_folder", { path }),
-  controlAria2: (rpcUrl, secret, action, gid = "") =>
-    invokeCmd("aria2_control", { rpcUrl, secret, action, gid }),
+  pluginList: () => invokeCmd("plugin_list"),
+  pluginConfigure: (id, {enabled = null, settings = null}) =>
+    invokeCmd("plugin_configure", {id,enabled,settings}),
+  pluginInvoke: (id, command, params = {}) => invokeCmd("plugin_invoke", {id,command,params}),
   herdrAgentList: () => invokeCmd("herdr_agent_list"),
   herdrAgentFork: (sessionId, title) => invokeCmd("herdr_agent_fork", { sessionId, title }),
   listAgents: () => invokeCmd("herdr_list_agents"),
