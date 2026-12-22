@@ -80,7 +80,7 @@
 .new-chat-stage .harness-composer-card {
   padding: 14px 14px 12px;
   gap: 10px;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
 }
 
 .new-chat-stage .harness-composer-card:focus-within {

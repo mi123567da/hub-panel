@@ -1,8 +1,10 @@
-//! agy adapter: `--print` one-shot turns; model ids embed the reasoning level
-//! (`gemini-4-neon-high`), so there is no separate thinking control.
+//! agy adapter: `--print=<prompt>` with `stream-json` direct child turns;
+//! model ids embed the reasoning level (`gemini-4-neon-high`), so there is no
+//! separate thinking control.
 
 use super::{CatalogModel, CatalogResult, TurnSpec};
 use crate::commands::herdr::AgentTurnResult;
+use serde_json::Value;
 use std::path::Path;
 
 pub(crate) fn resolve_agy_binary() -> std::path::PathBuf {
@@ -12,7 +14,28 @@ pub(crate) fn resolve_agy_binary() -> std::path::PathBuf {
             let candidate = std::path::PathBuf::from(local_app)
                 .join("agy")
                 .join("bin")
-                .join("agy.EXE");
+                .join("agy.exe");
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            let candidate = std::path::PathBuf::from(profile)
+                .join(".local")
+                .join("bin")
+                .join("agy.exe");
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            let candidate = std::path::PathBuf::from(home)
+                .join(".local")
+                .join("bin")
+                .join("agy");
             if candidate.is_file() {
                 return candidate;
             }
@@ -32,6 +55,10 @@ impl super::AgentAdapter for Agy {
         &["antigravity"]
     }
 
+    fn streams(&self) -> bool {
+        true
+    }
+
     fn terminal_launch(&self, model: Option<&str>) -> Vec<String> {
         let mut argv = vec!["agy".to_string()];
         if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) {
@@ -44,26 +71,74 @@ impl super::AgentAdapter for Agy {
     fn turn_argv(&self, spec: &TurnSpec, _pi_entry: Option<&str>, _pi_ext: Option<&Path>) -> Vec<String> {
         let mut argv = vec![
             "agy".to_string(),
-            "--print".to_string(),
             "--disable-slash-commands".to_string(),
+            "--output-format".to_string(),
+            "stream-json".to_string(),
         ];
+        if let Some(sid) = spec
+            .agent_session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.starts_with("hub-"))
+        {
+            argv.push("--conversation".to_string());
+            argv.push(sid.to_string());
+        }
         if let Some(m) = spec.model.map(str::trim).filter(|s| !s.is_empty()) {
             argv.push("--model".to_string());
             argv.push(m.to_string());
         }
+        // Attach the prompt directly to `--print=` so flag-like text or
+        // adjacent flags are never swallowed as the prompt value.
         // Model ids embed the reasoning level; no separate --effort flag.
-        argv.push(spec.prompt.to_string());
+        argv.push(format!("--print={}", spec.prompt));
         argv
     }
 
     fn parse_turn_output(
         &self,
         stdout: &str,
-        _fallback_session: Option<&str>,
+        fallback_session: Option<&str>,
         fallback: &AgentTurnResult,
     ) -> AgentTurnResult {
+        let trimmed = stdout.trim();
+        if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+            if let Some(resp) = val["response"].as_str() {
+                return AgentTurnResult {
+                    reply: resp.trim().to_string(),
+                    agent_session_id: val["conversation_id"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_string)
+                        .or_else(|| fallback_session.map(str::to_string)),
+                    mode: "json".to_string(),
+                    ..fallback.clone()
+                };
+            }
+        }
+        // Fallback: if stdout is NDJSON stream-json, inspect the final result event.
+        for line in trimmed.lines().rev() {
+            let Ok(ev) = serde_json::from_str::<Value>(line.trim()) else {
+                continue;
+            };
+            if ev["event"] == "result" {
+                let res = &ev["result"];
+                let reply = res["response"].as_str().unwrap_or("").trim().to_string();
+                let sid = res["conversation_id"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string)
+                    .or_else(|| fallback_session.map(str::to_string));
+                return AgentTurnResult {
+                    reply,
+                    agent_session_id: sid,
+                    mode: "json-stream".to_string(),
+                    ..fallback.clone()
+                };
+            }
+        }
         AgentTurnResult {
-            reply: stdout.trim().to_string(),
+            reply: trimmed.to_string(),
+            agent_session_id: fallback_session.map(str::to_string),
             mode: "text".to_string(),
             ..fallback.clone()
         }
@@ -122,13 +197,45 @@ mod tests {
     fn turn_argv_has_no_effort_flag() {
         let adapter = adapter_for("agy");
         let argv = adapter.turn_argv(
-            &spec(None, Some("gemini-4-neon-high"), Some("high"), "hi"),
+            &spec(Some("conv-123"), Some("gemini-4-neon-high"), Some("high"), "hi"),
             None,
             None,
         );
+        assert!(argv.windows(2).any(|w| w == ["--output-format", "stream-json"]));
+        assert!(argv.windows(2).any(|w| w == ["--conversation", "conv-123"]));
         assert!(argv.windows(2).any(|w| w == ["--model", "gemini-4-neon-high"]));
+        assert_eq!(argv.last().map(String::as_str), Some("--print=hi"));
         assert!(!argv.contains(&"--effort".to_string()));
-        assert!(!adapter.streams());
+        assert!(adapter.streams());
+    }
+
+    #[test]
+    fn turn_argv_skips_hub_placeholder_session() {
+        let adapter = adapter_for("agy");
+        let argv = adapter.turn_argv(
+            &spec(Some("hub-local-1"), None, None, "hello"),
+            None,
+            None,
+        );
+        assert!(!argv.contains(&"--conversation".to_string()));
+        assert_eq!(argv.last().map(String::as_str), Some("--print=hello"));
+    }
+
+    #[test]
+    fn parses_json_and_stream_json_turn_output() {
+        let adapter = adapter_for("agy");
+        let fallback = crate::commands::herdr::AgentTurnResult::default();
+        let json_out = r#"{"conversation_id":"cid-1","status":"SUCCESS","response":"ok\n"}"#;
+        let parsed = adapter.parse_turn_output(json_out, None, &fallback);
+        assert_eq!(parsed.reply, "ok");
+        assert_eq!(parsed.agent_session_id.as_deref(), Some("cid-1"));
+        assert_eq!(parsed.mode, "json");
+
+        let stream_out = "{\"event\":\"init\",\"conversation_id\":\"cid-2\"}\n{\"event\":\"result\",\"result\":{\"conversation_id\":\"cid-2\",\"status\":\"SUCCESS\",\"response\":\"done\\n\"}}\n";
+        let parsed2 = adapter.parse_turn_output(stream_out, None, &fallback);
+        assert_eq!(parsed2.reply, "done");
+        assert_eq!(parsed2.agent_session_id.as_deref(), Some("cid-2"));
+        assert_eq!(parsed2.mode, "json-stream");
     }
 
     #[test]
