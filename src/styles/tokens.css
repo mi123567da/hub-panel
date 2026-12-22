@@ -19,11 +19,11 @@
   --success: #138a57;
   --success-soft: rgba(22, 145, 92, 0.13);
 
-  /* Surface Ladder: Shell -> Paper -> Subtle -> Selected */
-  --surface-shell: rgba(244, 248, 255, 0.68);
-  --surface-topbar: rgba(250, 252, 255, 0.84);
-  --surface-rail: rgba(247, 250, 255, 0.72);
-  --surface-panel: rgba(255, 255, 255, 0.78);
+  /* Surface Ladder: Shell -> Paper -> Subtle -> Selected (WinUI 3 Mica Glass) */
+  --surface-shell: rgba(245, 248, 253, 0.72);
+  --surface-topbar: rgba(245, 248, 253, 0.56);
+  --surface-rail: rgba(245, 248, 253, 0.42);
+  --surface-panel: rgba(255, 255, 255, 0.86);
   --surface-paper: #ffffff;
   --surface-subtle: #f3f7fd;
   --surface-selected: rgba(37, 108, 224, 0.12);
@@ -43,13 +43,13 @@
   --line-strong: rgba(22, 34, 56, 0.20);
   --rim-white: rgba(255, 255, 255, 0.85);
 
-  /* Unified Control & Surface Radii */
+  /* Unified WinUI 3 Radii (4 tiers: 12px / 8px / 6px / 999px) */
   --radius-sm: 6px;
-  --radius-md: 10px;
+  --radius-md: 8px;
   --radius-lg: 12px;
   --control-h: 32px;
   --control-h-sm: 26px;
-  --control-radius: 7px;
+  --control-radius: 6px;
   --control-disabled-bg: rgba(22, 34, 56, 0.05);
   --control-disabled-fg: rgba(93, 112, 144, 0.65);
 
@@ -89,10 +89,10 @@
   --success: #38c186;
   --success-soft: rgba(56, 193, 134, 0.16);
 
-  --surface-shell: rgba(11, 17, 30, 0.78);
-  --surface-topbar: rgba(15, 22, 38, 0.88);
-  --surface-rail: rgba(13, 19, 34, 0.82);
-  --surface-panel: rgba(17, 25, 43, 0.86);
+  --surface-shell: rgba(18, 24, 38, 0.76);
+  --surface-topbar: rgba(18, 24, 38, 0.60);
+  --surface-rail: rgba(18, 24, 38, 0.48);
+  --surface-panel: rgba(22, 30, 46, 0.88);
   --surface-paper: #131b2e;
   --surface-subtle: #19233a;
   --surface-selected: rgba(94, 160, 255, 0.18);
@@ -135,10 +135,10 @@
     --success: #38c186;
     --success-soft: rgba(56, 193, 134, 0.16);
 
-    --surface-shell: rgba(11, 17, 30, 0.78);
-    --surface-topbar: rgba(15, 22, 38, 0.88);
-    --surface-rail: rgba(13, 19, 34, 0.82);
-    --surface-panel: rgba(17, 25, 43, 0.86);
+    --surface-shell: rgba(18, 24, 38, 0.76);
+    --surface-topbar: rgba(18, 24, 38, 0.60);
+    --surface-rail: rgba(18, 24, 38, 0.48);
+    --surface-panel: rgba(22, 30, 46, 0.88);
     --surface-paper: #131b2e;
     --surface-subtle: #19233a;
     --surface-selected: rgba(94, 160, 255, 0.18);
